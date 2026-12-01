@@ -38,6 +38,7 @@ import {
   removeFolder,
   removeLibrarySong,
   renameFolder,
+  putLibrarySong,
   renameLibrarySong,
   saveLibrarySong,
   type LibrarySongMeta,
@@ -65,7 +66,16 @@ import { MidiInput } from './midi-input'
 import { notesDuration } from './piano'
 import { Player, type SoundSource } from './player'
 import { canRecord, recordSong } from './record'
-import { clampDifficulty, noteLabel, prepareNotes, simplifyByDifficulty } from './theory'
+import {
+  buildDifficultyLevels,
+  clampDifficulty,
+  fromStoredLevels,
+  isDifficultyLevels,
+  noteLabel,
+  prepareNotes,
+  simplifyByDifficulty,
+  toStoredLevels,
+} from './theory'
 import { transcribeAudio } from './transcribe'
 import type { NoteEvent, RawNote } from './types'
 
@@ -307,6 +317,8 @@ let seekStep = loadSeekStep()
 let player: Player | null = null
 /** Full arrangement (difficulty 10). */
 let fullNotes: NoteEvent[] | null = null
+/** Precomputed difficulty 0…10 arrangements for the current song. */
+let difficultyLevels: NoteEvent[][] | null = null
 /** Notes after difficulty thinning (what you see and hear in notes mode). */
 let notes: NoteEvent[] | null = null
 let songTitle = ''
@@ -448,21 +460,32 @@ function syncDifficultyUi(busy = !statusEl.hidden || recording) {
   difficultyUpBtn.disabled = !hasSong || busy || difficulty >= 10
 }
 
-function activeNotesFromFull(source: NoteEvent[]): NoteEvent[] {
-  return simplifyByDifficulty(source, difficulty)
+function cloneLevelNotes(levelNotes: NoteEvent[]): NoteEvent[] {
+  return levelNotes.map((note) => ({
+    ...note,
+    color: [note.color[0], note.color[1], note.color[2]] as [number, number, number],
+    hit: false,
+  }))
+}
+
+function activeNotesFromLevels(): NoteEvent[] {
+  if (!difficultyLevels) return []
+  const level = clampDifficulty(difficulty)
+  const source = difficultyLevels[level] ?? difficultyLevels[10] ?? []
+  return cloneLevelNotes(source)
 }
 
 function applyDifficulty(next: number) {
   const level = clampDifficulty(next)
-  if (level === difficulty && notes && fullNotes) {
+  if (level === difficulty && notes && difficultyLevels) {
     syncDifficultyUi()
     return
   }
   difficulty = level
   localStorage.setItem('pianosmith.difficulty', String(difficulty))
   syncDifficultyUi()
-  if (!fullNotes) return
-  const active = activeNotesFromFull(fullNotes)
+  if (!difficultyLevels) return
+  const active = activeNotesFromLevels()
   notes = active
   viz.setNotes(active)
   const transport = player
@@ -722,15 +745,17 @@ function syncUi() {
 
 async function startSong(
   title: string,
-  nextNotes: NoteEvent[],
+  levels: NoteEvent[][],
   original: AudioBuffer | null,
   alive: () => boolean,
 ) {
   if (!alive()) return
-  if (nextNotes.length === 0) throw new Error(t('noPianoNotes'))
+  const full = levels[10] ?? levels[levels.length - 1]
+  if (!full?.length) throw new Error(t('noPianoNotes'))
   const transport = ensurePlayer()
-  fullNotes = nextNotes
-  const active = activeNotesFromFull(nextNotes)
+  difficultyLevels = levels
+  fullNotes = full
+  const active = activeNotesFromLevels()
   notes = active
   songTitle = title
   transport.pause()
@@ -767,10 +792,14 @@ async function rememberSong(input: {
   mime: string
   data: ArrayBuffer
   notes: RawNote[]
+  levels: NoteEvent[][]
   duration: number
 }) {
   try {
-    await saveLibrarySong(input)
+    await saveLibrarySong({
+      ...input,
+      levels: toStoredLevels(input.levels),
+    })
     clearDeletedSong({ source: input.source, id: '' })
     await refreshLibraryButton()
     if (!libraryModal.hidden) await renderLibraryBrowser()
@@ -1293,15 +1322,30 @@ async function loadSaved(id: string) {
     const song = await getLibrarySong(id)
     if (!song) throw new Error(t('songNotFound'))
     if (!job.alive()) return
-    const next = prepareNotes(song.notes)
-    if (song.kind === 'midi') {
-      await startSong(song.title, next, null, job.alive)
-      return
+    let levels: NoteEvent[][]
+    let upgradeLevels = false
+    if (isDifficultyLevels(song.levels)) {
+      levels = fromStoredLevels(song.levels)
+    } else {
+      // Legacy library rows: prepare once, then persist levels for next open.
+      levels = buildDifficultyLevels(song.notes)
+      upgradeLevels = true
     }
-    setStatus(t('loadingAudio'), 0.08)
-    const audio = await transport.decode(song.data.slice(0))
-    if (!job.alive()) return
-    await startSong(song.title, next, audio, job.alive)
+    if (song.kind === 'midi') {
+      await startSong(song.title, levels, null, job.alive)
+    } else {
+      setStatus(t('loadingAudio'), 0.08)
+      const audio = await transport.decode(song.data.slice(0))
+      if (!job.alive()) return
+      await startSong(song.title, levels, audio, job.alive)
+    }
+    if (upgradeLevels && job.alive()) {
+      void putLibrarySong({
+        ...song,
+        levels: toStoredLevels(levels),
+        updatedAt: Date.now(),
+      }).then(() => maybeAutoSyncLibrary())
+    }
   } catch (error) {
     if (!job.alive()) return
     fail(error)
@@ -1332,10 +1376,10 @@ async function loadFile(file: File) {
       setStatus(t('readingMidi'), null)
       const bytes = await file.arrayBuffer()
       const parsed = notesFromMidi(bytes)
-      const next = prepareNotes(parsed.notes)
+      const levels = buildDifficultyLevels(parsed.notes)
       if (!job.alive()) return
       const title = file.name.replace(/\.(mid|midi)$/i, '') || parsed.title
-      await startSong(title, next, null, job.alive)
+      await startSong(title, levels, null, job.alive)
       if (job.alive()) {
         void rememberSong({
           title,
@@ -1344,6 +1388,7 @@ async function loadFile(file: File) {
           mime: file.type || 'audio/midi',
           data: bytes,
           notes: parsed.notes,
+          levels,
           duration: notesDuration(parsed.notes),
         })
       }
@@ -1359,7 +1404,8 @@ async function loadFile(file: File) {
     })
     if (!job.alive()) return
     const title = file.name.replace(/\.[^.]+$/, '') || 'Audio'
-    await startSong(title, prepareNotes(raw), audio, job.alive)
+    const levels = buildDifficultyLevels(raw)
+    await startSong(title, levels, audio, job.alive)
     if (job.alive()) {
       void rememberSong({
         title,
@@ -1368,6 +1414,7 @@ async function loadFile(file: File) {
         mime: file.type || 'application/octet-stream',
         data: bytes,
         notes: raw,
+        levels,
         duration: audio.duration,
       })
     }
@@ -1399,10 +1446,10 @@ async function loadLink(url: string) {
     if (midi) {
       setStatus(t('readingMidi'), null)
       const parsed = notesFromMidi(bytes)
-      const next = prepareNotes(parsed.notes)
+      const levels = buildDifficultyLevels(parsed.notes)
       if (!job.alive()) return
       const title = downloaded.title || parsed.title
-      await startSong(title, next, null, job.alive)
+      await startSong(title, levels, null, job.alive)
       if (job.alive()) {
         void rememberSong({
           title,
@@ -1411,6 +1458,7 @@ async function loadLink(url: string) {
           mime: downloaded.blob.type || 'audio/midi',
           data: bytes,
           notes: parsed.notes,
+          levels,
           duration: notesDuration(parsed.notes),
         })
       }
@@ -1424,7 +1472,8 @@ async function loadLink(url: string) {
       if (job.alive()) setStatus(label, ratio)
     })
     if (!job.alive()) return
-    await startSong(downloaded.title, prepareNotes(raw), audio, job.alive)
+    const levels = buildDifficultyLevels(raw)
+    await startSong(downloaded.title, levels, audio, job.alive)
     if (job.alive()) {
       void rememberSong({
         title: downloaded.title,
@@ -1433,6 +1482,7 @@ async function loadLink(url: string) {
         mime: downloaded.blob.type || 'application/octet-stream',
         data: bytes,
         notes: raw,
+        levels,
         duration: audio.duration,
       })
     }
@@ -1448,8 +1498,8 @@ async function loadDemo() {
   await transport.resume()
   try {
     setStatus(t('preparingDemo'), null)
-    const next = prepareNotes(demoNotes())
-    await startSong(t('demoTitle'), next, null, job.alive)
+    const levels = buildDifficultyLevels(demoNotes())
+    await startSong(t('demoTitle'), levels, null, job.alive)
   } catch (error) {
     if (!job.alive()) return
     fail(error)
@@ -3369,6 +3419,7 @@ if (import.meta.env.DEV) {
         return player
       },
       prepareNotes,
+      buildDifficultyLevels,
       simplifyByDifficulty,
       transcribeAudio,
       notesDuration,

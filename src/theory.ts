@@ -1,4 +1,7 @@
-import type { Hand, NoteEvent, RawNote } from './types'
+import type { DifficultyLevels, Hand, NoteEvent, RawNote, StoredNote } from './types'
+
+/** Inclusive difficulty scale: indices 0…10. */
+export const DIFFICULTY_COUNT = 11
 
 const BLACK = new Set([1, 3, 6, 8, 10])
 
@@ -438,6 +441,195 @@ function enforceClusterPlayable(notes: NoteEvent[], indices: number[]): void {
   }
 }
 
+/** Brief cross allowed before forcing a left=low / right=high split (matches engine). */
+const MAX_HAND_CROSS_SEC = 0.28
+
+/** White-key offsets for a relaxed open hand (9 notes inclusive). */
+const OPEN_FINGER_OFFSETS = [-4, -2, 0, 2, 4] as const
+
+function openHandMidis(centerMidi: number): number[] {
+  const center = whiteIndex(clampMidi(centerMidi))
+  return OPEN_FINGER_OFFSETS.map((offset) => midiAtWhiteIndex(center + offset))
+}
+
+function withinHandReach(prev: number[], midis: number[]): boolean {
+  if (midis.length === 0) return true
+  const prevWhites = prev.map((midi) => whiteIndex(midi))
+  const center = (Math.min(...prevWhites) + Math.max(...prevWhites)) / 2
+  const reachLo = center - HAND_OPEN / 2
+  const reachHi = center + HAND_OPEN / 2
+  const needLo = whiteIndex(Math.min(...midis))
+  const needHi = whiteIndex(Math.max(...midis))
+  return needLo >= reachLo - 0.01 && needHi <= reachHi + 0.01 && needHi - needLo <= HAND_OPEN
+}
+
+function handsPitchCrossed(leftNotes: NoteEvent[], rightNotes: NoteEvent[]): boolean {
+  if (leftNotes.length === 0 || rightNotes.length === 0) return false
+  const leftHi = Math.max(...leftNotes.map((note) => note.midi))
+  const rightLo = Math.min(...rightNotes.map((note) => note.midi))
+  return leftHi > rightLo
+}
+
+function homeFromNotes(active: NoteEvent[], fallback: number): number {
+  if (active.length === 0) return fallback
+  const midis = active.map((note) => note.midi)
+  const lo = whiteIndex(Math.min(...midis))
+  const hi = whiteIndex(Math.max(...midis))
+  return midiAtWhiteIndex((lo + hi) / 2)
+}
+
+/**
+ * Chronological pass that mirrors engine reach / crossing reassignment so
+ * hand (and cool/warm color) match what the animated hands will play.
+ */
+function assignHandsLikeEngine(notes: NoteEvent[]): void {
+  if (notes.length === 0) return
+
+  let leftHome = 50
+  let rightHome = 72
+  let leftPose = openHandMidis(leftHome)
+  let rightPose = openHandMidis(rightHome)
+  let crossStartedAt: number | null = null
+
+  const times = [
+    ...new Set(
+      notes.flatMap((note) => [
+        Math.max(0, note.start - 0.11),
+        note.start,
+        Math.min(note.end, note.start + 0.14),
+        Math.max(0, note.end - 0.01),
+      ]),
+    ),
+  ].sort((a, b) => a - b)
+
+  const activeFor = (side: Hand, time: number) =>
+    notes.filter(
+      (note) => note.hand === side && time >= note.start - 0.11 && time < note.end + 0.02,
+    )
+
+  const tryMove = (fromSide: Hand, toSide: Hand, time: number) => {
+    const fromNotes = activeFor(fromSide, time)
+    const toNotes = activeFor(toSide, time)
+    if (fromNotes.length === 0 || toNotes.length >= 5) return
+
+    const fromPose = fromSide === 'left' ? leftPose : rightPose
+    const toPose = toSide === 'left' ? leftPose : rightPose
+    const toMidis = toNotes.map((note) => note.midi)
+    const fromMidis = fromNotes.map((note) => note.midi)
+    const fromHome = fromSide === 'left' ? leftHome : rightHome
+    const toHome = toSide === 'left' ? leftHome : rightHome
+    const fromOverloaded =
+      fromNotes.length > 5 || spanOf(fromMidis) > HAND_OPEN || !canFingerNotes(fromSide, fromMidis)
+
+    const fromCenter =
+      (Math.min(...fromPose.map(whiteIndex)) + Math.max(...fromPose.map(whiteIndex))) / 2
+    const ordered = [...fromNotes].sort(
+      (a, b) =>
+        Math.abs(whiteIndex(b.midi) - fromCenter) - Math.abs(whiteIndex(a.midi) - fromCenter),
+    )
+
+    for (const note of ordered) {
+      if (toNotes.length >= 5) break
+      const outOfReach = !withinHandReach(fromPose, [note.midi])
+      if (!outOfReach && !fromOverloaded) continue
+      const candidate = [...toMidis, note.midi]
+      if (!canFingerNotes(toSide, candidate)) continue
+
+      const toCanReach = withinHandReach(toPose, candidate)
+      if (!toCanReach && !outOfReach) {
+        const fromDist = Math.abs(whiteIndex(note.midi) - whiteIndex(fromHome))
+        const toDist = Math.abs(whiteIndex(note.midi) - whiteIndex(toHome))
+        if (toDist >= fromDist - 0.5) continue
+      }
+
+      const nextLeft =
+        fromSide === 'left' ? fromNotes.filter((n) => n !== note) : [...toNotes, note]
+      const nextRight =
+        fromSide === 'right' ? fromNotes.filter((n) => n !== note) : [...toNotes, note]
+      const remaining = note.end - time
+      if (
+        handsPitchCrossed(nextLeft, nextRight) &&
+        remaining > MAX_HAND_CROSS_SEC &&
+        !handsPitchCrossed(fromNotes, toNotes)
+      ) {
+        continue
+      }
+
+      note.hand = toSide
+      note.color = colorFor(toSide, note.midi)
+      toMidis.push(note.midi)
+      toNotes.push(note)
+    }
+  }
+
+  for (const time of times) {
+    tryMove('left', 'right', time)
+    tryMove('right', 'left', time)
+
+    const leftNotes = activeFor('left', time)
+    const rightNotes = activeFor('right', time)
+    const crossed =
+      handsPitchCrossed(leftNotes, rightNotes) ||
+      (leftNotes.length > 0 && rightNotes.length > 0 && leftHome > rightHome - 0.35)
+
+    if (!crossed) {
+      crossStartedAt = null
+    } else {
+      if (crossStartedAt == null || time < crossStartedAt) crossStartedAt = time
+      if (time - crossStartedAt >= MAX_HAND_CROSS_SEC) {
+        const all = [...leftNotes, ...rightNotes]
+        const unique = [...new Set(all.map((note) => note.midi))].sort((a, b) => a - b)
+        if (unique.length >= 2) {
+          let bestSplit: number | null = null
+          let bestScore = -Infinity
+          for (let i = 0; i < unique.length - 1; i++) {
+            const low = unique.slice(0, i + 1)
+            const high = unique.slice(i + 1)
+            if (!canFingerNotes('left', low) || !canFingerNotes('right', high)) continue
+            const gap = unique[i + 1] - unique[i]
+            const balance = -Math.abs(low.length - high.length)
+            const score =
+              gap * 3 + balance * 12 - Math.abs((unique[i] + unique[i + 1]) / 2 - 60) * 0.05
+            if (score > bestScore) {
+              bestScore = score
+              bestSplit = (unique[i] + unique[i + 1]) / 2
+            }
+          }
+          if (bestSplit != null) {
+            for (const note of all) {
+              const hand: Hand = note.midi < bestSplit ? 'left' : 'right'
+              if (note.hand === hand) continue
+              note.hand = hand
+              note.color = colorFor(hand, note.midi)
+            }
+            crossStartedAt = null
+          } else {
+            const mid = (leftHome + rightHome) / 2
+            leftHome = Math.min(leftHome, mid - 4)
+            rightHome = Math.max(rightHome, mid + 4)
+          }
+        }
+      }
+    }
+
+    const leftActive = activeFor('left', time)
+    const rightActive = activeFor('right', time)
+    leftHome = homeFromNotes(leftActive, leftHome)
+    rightHome = homeFromNotes(rightActive, rightHome)
+    if (leftHome > rightHome - 1) {
+      const mid = (leftHome + rightHome) / 2
+      leftHome = mid - 3
+      rightHome = mid + 3
+    }
+    leftPose = openHandMidis(leftHome)
+    rightPose = openHandMidis(rightHome)
+  }
+
+  for (const note of notes) {
+    note.color = colorFor(note.hand, note.midi)
+  }
+}
+
 export function prepareNotes(raw: RawNote[]): NoteEvent[] {
   const cleaned = merge(
     raw.filter(
@@ -463,8 +655,73 @@ export function prepareNotes(raw: RawNote[]): NoteEvent[] {
   for (const cluster of overlapClusters(notes)) {
     enforceClusterPlayable(notes, cluster)
   }
+  // Same reach / crossing calc the animated hands use — freeze cool/warm from it.
+  assignHandsLikeEngine(notes)
 
   return notes.filter((note) => note.end - note.start > 0.045)
+}
+
+export function toStoredNotes(notes: NoteEvent[]): StoredNote[] {
+  return notes.map((note) => ({
+    midi: note.midi,
+    start: note.start,
+    end: note.end,
+    velocity: note.velocity,
+    hand: note.hand,
+    color: note.color,
+  }))
+}
+
+export function fromStoredNotes(notes: StoredNote[]): NoteEvent[] {
+  return notes.map((note) => ({
+    midi: note.midi,
+    start: note.start,
+    end: note.end,
+    velocity: note.velocity,
+    hand: note.hand,
+    color: note.color,
+    hit: false,
+  }))
+}
+
+export function toStoredLevels(levels: NoteEvent[][]): DifficultyLevels {
+  return levels.map(toStoredNotes)
+}
+
+export function fromStoredLevels(levels: DifficultyLevels): NoteEvent[][] {
+  return levels.map(fromStoredNotes)
+}
+
+function isStoredNote(value: unknown): value is StoredNote {
+  if (!value || typeof value !== 'object') return false
+  const note = value as Partial<StoredNote>
+  return (
+    Number.isFinite(note.midi) &&
+    Number.isFinite(note.start) &&
+    Number.isFinite(note.end) &&
+    (note.hand === 'left' || note.hand === 'right') &&
+    Array.isArray(note.color) &&
+    note.color.length === 3
+  )
+}
+
+/** True when `value` is the 11 prepared difficulty arrangements. */
+export function isDifficultyLevels(value: unknown): value is DifficultyLevels {
+  if (!Array.isArray(value) || value.length !== DIFFICULTY_COUNT) return false
+  return value.every((level) => Array.isArray(level) && level.every(isStoredNote))
+}
+
+/**
+ * Build all difficulty arrangements once at song creation.
+ * Index = difficulty (0…10); level 10 is the full prepared arrangement.
+ */
+export function buildDifficultyLevels(raw: RawNote[]): NoteEvent[][] {
+  const full = prepareNotes(raw)
+  const levels: NoteEvent[][] = new Array(DIFFICULTY_COUNT)
+  for (let level = 0; level < DIFFICULTY_COUNT; level++) {
+    levels[level] = simplifyByDifficulty(full, level)
+  }
+  return levels
 }
 
 /** Clamp difficulty to the 0–10 practice scale (10 = full arrangement). */
@@ -577,7 +834,10 @@ export function simplifyByDifficulty(notes: NoteEvent[], level: number): NoteEve
   }
 
   const thinned = notes.filter((_, index) => keep.has(index)).map((note) => ({ ...note, hit: false }))
-  return sustainForDifficulty(thinned, lv)
+  const sustained = sustainForDifficulty(thinned, lv)
+  // Thinning changes simultaneous peers — recreate hands with the same engine calc.
+  assignHandsLikeEngine(sustained)
+  return sustained
 }
 
 export function rgba(color: [number, number, number], alpha: number): string {

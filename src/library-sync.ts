@@ -15,7 +15,8 @@ import {
   type LibraryFolder,
   type LibrarySong,
 } from './library'
-import type { RawNote } from './types'
+import { isDifficultyLevels } from './theory'
+import type { DifficultyLevels, RawNote } from './types'
 
 const MANIFEST_NAME = 'pianosmith-library.json'
 const DELETED_NAME = 'pianosmith-deleted.json'
@@ -293,22 +294,57 @@ async function pruneAbsentSongs(keepKeys: Set<string>): Promise<number> {
   return removed
 }
 
-function parseNotes(raw: string | null): RawNote[] {
-  if (!raw) return []
+type NotesPayload = {
+  notes: RawNote[]
+  levels?: DifficultyLevels
+}
+
+function normalizeRawNotes(value: unknown): RawNote[] {
+  if (!Array.isArray(value)) return []
+  return value
+    .filter(
+      (note): note is RawNote =>
+        Boolean(note) &&
+        Number.isFinite((note as RawNote).midi) &&
+        Number.isFinite((note as RawNote).start) &&
+        Number.isFinite((note as RawNote).end),
+    )
+    .map((note) => ({
+      midi: note.midi,
+      start: note.start,
+      end: note.end,
+      velocity: Number.isFinite(note.velocity) ? note.velocity : 0.8,
+    }))
+}
+
+function parseNotesPayload(raw: string | null): NotesPayload {
+  if (!raw) return { notes: [] }
   try {
-    const parsed = JSON.parse(raw) as RawNote[]
-    if (!Array.isArray(parsed)) return []
-    return parsed
-      .filter((note) => note && Number.isFinite(note.midi) && Number.isFinite(note.start) && Number.isFinite(note.end))
-      .map((note) => ({
-        midi: note.midi,
-        start: note.start,
-        end: note.end,
-        velocity: Number.isFinite(note.velocity) ? note.velocity : 0.8,
-      }))
+    const parsed = JSON.parse(raw) as unknown
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const body = parsed as { v?: number; notes?: unknown; levels?: unknown }
+      if (body.v === 2) {
+        const notes = normalizeRawNotes(body.notes)
+        const levels = isDifficultyLevels(body.levels) ? body.levels : undefined
+        return levels ? { notes, levels } : { notes }
+      }
+    }
+    // Legacy: flat RawNote[]
+    if (Array.isArray(parsed)) {
+      return { notes: normalizeRawNotes(parsed) }
+    }
+    return { notes: [] }
   } catch {
-    return []
+    return { notes: [] }
   }
+}
+
+function serializeNotesPayload(song: Pick<LibrarySong, 'notes' | 'levels'>): string {
+  return JSON.stringify({
+    v: 2,
+    notes: song.notes,
+    levels: song.levels ?? null,
+  })
 }
 
 function songKey(song: { source: string; id: string }): string {
@@ -903,7 +939,7 @@ export async function buildLibraryBundle(): Promise<{
       mediaName,
       notesName,
       data: song.data,
-      notesJson: JSON.stringify(song.notes),
+      notesJson: serializeNotesPayload(song),
     })
     manifestSongs.push({
       id: song.id,
@@ -987,7 +1023,7 @@ export async function importLibraryBundle(
     if (!mediaName || !notesName) continue
     const data = await readFileBytes(mediaName)
     if (!data) continue
-    const notes = parseNotes(await readNotes(notesName))
+    const payload = parseNotesPayload(await readNotes(notesName))
     const imported: LibrarySong = {
       id: local?.id || entry.id,
       title: entry.title,
@@ -1000,7 +1036,8 @@ export async function importLibraryBundle(
       createdAt: entry.createdAt || entry.updatedAt || Date.now(),
       updatedAt: entry.updatedAt || Date.now(),
       data,
-      notes,
+      notes: payload.notes,
+      ...(payload.levels ? { levels: payload.levels } : {}),
     }
     await putLibrarySong(imported)
     clearDeletedSong(imported)
@@ -1106,7 +1143,7 @@ export async function syncLibrary(): Promise<SyncResult> {
       console.warn('[pianosmith sync] skip song (unreadable media — is the Drive file online-only?)', entry.title, mediaName)
       continue
     }
-    const notes = parseNotes(await readTextFile(media, notesName))
+    const payload = parseNotesPayload(await readTextFile(media, notesName))
     const imported: LibrarySong = {
       id: local?.id || entry.id,
       title: entry.title,
@@ -1119,7 +1156,8 @@ export async function syncLibrary(): Promise<SyncResult> {
       createdAt: entry.createdAt || entry.updatedAt || Date.now(),
       updatedAt: entry.updatedAt || Date.now(),
       data,
-      notes,
+      notes: payload.notes,
+      ...(payload.levels ? { levels: payload.levels } : {}),
     }
     await putLibrarySong(imported)
     clearDeletedSong(imported)
@@ -1156,7 +1194,7 @@ export async function syncLibrary(): Promise<SyncResult> {
       remoteEntry.title !== song.title ||
       remoteEntry.updatedAt !== song.updatedAt
     if (needsMediaWrite) await writeFile(media, mediaName, song.data)
-    if (needsNotesWrite) await writeFile(media, notesName, JSON.stringify(song.notes))
+    if (needsNotesWrite) await writeFile(media, notesName, serializeNotesPayload(song))
     if (needsMediaWrite || needsNotesWrite || needsMetaWrite) pushed += 1
     manifestSongs.push({
       id: song.id,

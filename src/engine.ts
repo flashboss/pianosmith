@@ -6,7 +6,6 @@ import {
   bestFingerAssignment,
   canFingerNotes,
   clampMidi,
-  colorFor,
   HAND_OPEN,
   isBlack,
   midiAtWhiteIndex,
@@ -562,7 +561,6 @@ export class Visualizer {
 
     this.frameCamera(time, step)
     const layout = this.layout()
-    this.reassignDistantNotes(time)
     this.resolveHandCrossing(time)
     this.separateHands()
     this.updateHand(this.left, time, step, layout)
@@ -686,8 +684,9 @@ export class Visualizer {
   }
 
   /**
-   * Allow a brief cross, then force a contiguous left=low / right=high split so
-   * hands do not stay crossed for long stretches.
+   * Hand + color are fixed in prepareNotes (cool=left, warm=right).
+   * At runtime we only ease homes apart if pitch-space stays crossed — never
+   * recolor or reassign notes mid-fall.
    */
   private resolveHandCrossing(time: number) {
     if (!this.notes) {
@@ -710,119 +709,10 @@ export class Visualizer {
     if (this.crossStartedAt == null || time < this.crossStartedAt) this.crossStartedAt = time
     if (time - this.crossStartedAt < MAX_HAND_CROSS_SEC) return
 
-    const all = [...leftNotes, ...rightNotes]
-    const unique = [...new Set(all.map((note) => note.midi))].sort((a, b) => a - b)
-    if (unique.length < 2) {
-      this.crossStartedAt = null
-      return
-    }
-
-    let bestSplit: number | null = null
-    let bestScore = -Infinity
-    for (let i = 0; i < unique.length - 1; i++) {
-      const low = unique.slice(0, i + 1)
-      const high = unique.slice(i + 1)
-      if (!canFingerNotes('left', low) || !canFingerNotes('right', high)) continue
-      const gap = unique[i + 1] - unique[i]
-      const balance = -Math.abs(low.length - high.length)
-      const score = gap * 3 + balance * 12 - Math.abs((unique[i] + unique[i + 1]) / 2 - 60) * 0.05
-      if (score > bestScore) {
-        bestScore = score
-        bestSplit = (unique[i] + unique[i + 1]) / 2
-      }
-    }
-
-    if (bestSplit == null) {
-      // Cannot re-finger a clean split — at least push homes apart.
-      const mid = (this.left.home + this.right.home) / 2
-      this.left.home = Math.min(this.left.home, mid - 4)
-      this.right.home = Math.max(this.right.home, mid + 4)
-      return
-    }
-
-    for (const note of all) {
-      const hand = note.midi < bestSplit ? 'left' : 'right'
-      if (note.hand === hand) continue
-      note.hand = hand
-      note.color = colorFor(hand, note.midi)
-    }
+    const mid = (this.left.home + this.right.home) / 2
+    this.left.home = Math.min(this.left.home, mid - 4)
+    this.right.home = Math.max(this.right.home, mid + 4)
     this.crossStartedAt = null
-  }
-
-  /**
-   * If a note is outside a hand's 9-note reach, give it to the other hand when that
-   * hand has free fingers and can cover it without stretching past HAND_OPEN.
-   * Refuses moves that would create a long-lived pitch cross.
-   */
-  private reassignDistantNotes(time: number) {
-    if (!this.notes) return
-
-    const activeFor = (side: 'left' | 'right') =>
-      this.notes!.filter(
-        (note) =>
-          note.hand === side && time >= note.start - 0.11 && time < note.end + 0.02,
-      )
-
-    const poseOf = (hand: HandState) =>
-      hand.ready ? hand.fingers.map((finger) => finger.midi) : openHandMidis(hand.side, hand.home)
-
-    const tryMove = (from: HandState, to: HandState) => {
-      const fromNotes = activeFor(from.side)
-      const toNotes = activeFor(to.side)
-      if (fromNotes.length === 0 || toNotes.length >= 5) return
-
-      const fromPose = poseOf(from)
-      const toPose = poseOf(to)
-      const toMidis = toNotes.map((note) => note.midi)
-      const fromMidis = fromNotes.map((note) => note.midi)
-      const fromOverloaded =
-        fromNotes.length > 5 ||
-        whiteSpan(fromMidis) > HAND_OPEN ||
-        !canFingerNotes(from.side, fromMidis)
-
-      // Prefer moving notes that are farthest from the current hand center.
-      const fromCenter =
-        (Math.min(...fromPose.map(whiteIndex)) + Math.max(...fromPose.map(whiteIndex))) / 2
-      const ordered = [...fromNotes].sort(
-        (a, b) =>
-          Math.abs(whiteIndex(b.midi) - fromCenter) - Math.abs(whiteIndex(a.midi) - fromCenter),
-      )
-
-      for (const note of ordered) {
-        if (toNotes.length >= 5) break
-        const outOfReach = !withinHandReach(fromPose, [note.midi])
-        if (!outOfReach && !fromOverloaded) continue
-        const candidate = [...toMidis, note.midi]
-        if (!canFingerNotes(to.side, candidate)) continue
-
-        const toCanReach = withinHandReach(toPose, candidate)
-        if (!toCanReach && !outOfReach) {
-          const fromDist = Math.abs(whiteIndex(note.midi) - whiteIndex(from.home))
-          const toDist = Math.abs(whiteIndex(note.midi) - whiteIndex(to.home))
-          if (toDist >= fromDist - 0.5) continue
-        }
-
-        // Don't invent a sustained cross (left above right) for a long remaining note.
-        const nextLeft = from.side === 'left' ? fromNotes.filter((n) => n !== note) : [...toNotes, note]
-        const nextRight = from.side === 'right' ? fromNotes.filter((n) => n !== note) : [...toNotes, note]
-        const remaining = note.end - time
-        if (
-          this.handsPitchCrossed(nextLeft, nextRight) &&
-          remaining > MAX_HAND_CROSS_SEC &&
-          !this.handsPitchCrossed(fromNotes, toNotes)
-        ) {
-          continue
-        }
-
-        note.hand = to.side
-        note.color = colorFor(to.side, note.midi)
-        toMidis.push(note.midi)
-        toNotes.push(note)
-      }
-    }
-
-    tryMove(this.left, this.right)
-    tryMove(this.right, this.left)
   }
 
   private updateHand(hand: HandState, time: number, dt: number, layout: Layout) {

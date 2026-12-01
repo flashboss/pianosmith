@@ -1,5 +1,5 @@
 import { localeTag, t } from './i18n'
-import type { RawNote } from './types'
+import type { DifficultyLevels, RawNote } from './types'
 
 const DB_NAME = 'pianosmith'
 const DB_VERSION = 3
@@ -39,7 +39,10 @@ export interface LibrarySongMeta {
 
 export interface LibrarySong extends LibrarySongMeta {
   data: ArrayBuffer
+  /** Original raw pitches (legacy + re-prepare source). */
   notes: RawNote[]
+  /** Prepared difficulty 0…10 arrangements (hand + color). Absent on legacy songs. */
+  levels?: DifficultyLevels
 }
 
 export type LibrarySongInput = {
@@ -49,8 +52,32 @@ export type LibrarySongInput = {
   mime: string
   data: ArrayBuffer
   notes: RawNote[]
+  levels?: DifficultyLevels
   duration: number
   folderId?: string
+}
+
+function cloneRawNotes(notes: RawNote[]): RawNote[] {
+  return notes.map((note) => ({
+    midi: note.midi,
+    start: note.start,
+    end: note.end,
+    velocity: note.velocity,
+  }))
+}
+
+function cloneLevels(levels: DifficultyLevels | undefined): DifficultyLevels | undefined {
+  if (!levels || levels.length !== 11) return undefined
+  return levels.map((level) =>
+    level.map((note) => ({
+      midi: note.midi,
+      start: note.start,
+      end: note.end,
+      velocity: note.velocity,
+      hand: note.hand === 'left' ? 'left' : 'right',
+      color: [note.color[0], note.color[1], note.color[2]] as [number, number, number],
+    })),
+  )
 }
 
 function openDb(): Promise<IDBDatabase> {
@@ -271,17 +298,15 @@ export async function putLibrarySong(song: LibrarySong): Promise<LibrarySongMeta
   return withDb(async (db) => {
     const tx = db.transaction(SONGS, 'readwrite')
     const store = tx.objectStore(SONGS)
+    const levels = cloneLevels(song.levels)
     const next: LibrarySong = {
       ...song,
       folderId: song.folderId || ROOT_FOLDER_ID,
       bytes: song.data.byteLength,
-      notes: song.notes.map((note) => ({
-        midi: note.midi,
-        start: note.start,
-        end: note.end,
-        velocity: note.velocity,
-      })),
+      notes: cloneRawNotes(song.notes),
+      ...(levels ? { levels } : {}),
     }
+    if (!levels) delete next.levels
     store.put(next)
     // Do not prune here: sync/import batch writes would delete siblings mid-merge while the
     // shared-folder manifest still listed them (browser empty, JSON still complete).
@@ -536,6 +561,7 @@ export async function saveLibrarySong(input: LibrarySongInput): Promise<LibraryS
     const tx = db.transaction(SONGS, 'readwrite')
     const store = tx.objectStore(SONGS)
     const existing = await findBySource(store, source)
+    const levels = cloneLevels(input.levels)
     const song: LibrarySong = {
       id: existing?.id || newId('song'),
       title: input.title.slice(0, 180) || 'Audio',
@@ -548,12 +574,8 @@ export async function saveLibrarySong(input: LibrarySongInput): Promise<LibraryS
       createdAt: existing?.createdAt || now,
       updatedAt: now,
       data: input.data,
-      notes: input.notes.map((note) => ({
-        midi: note.midi,
-        start: note.start,
-        end: note.end,
-        velocity: note.velocity,
-      })),
+      notes: cloneRawNotes(input.notes),
+      ...(levels ? { levels } : {}),
     }
     store.put(song)
     await prune(store, song.id)
