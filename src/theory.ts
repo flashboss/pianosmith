@@ -14,21 +14,22 @@ const WHITE_INDEX = new Array<number>(128)
 const A0 = 21
 const NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B']
 
+/** Cool palette — left hand only. */
 const LEFT: Array<[number, number, number]> = [
   [68, 108, 255],
-  [128, 82, 255],
-  [78, 156, 255],
-  [176, 72, 255],
+  [72, 168, 255],
   [96, 88, 245],
+  [48, 196, 220],
+  [128, 92, 255],
 ]
 
+/** Warm palette — right hand only. */
 const RIGHT: Array<[number, number, number]> = [
   [255, 72, 92],
-  [255, 92, 154],
   [255, 96, 48],
-  [255, 58, 132],
   [255, 146, 62],
-  [230, 64, 196],
+  [255, 92, 120],
+  [255, 176, 48],
 ]
 
 export function isBlack(midi: number): boolean {
