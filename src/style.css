@@ -73,9 +73,27 @@ body.recording #topbar {
 #song-title {
   opacity: 0.8;
   max-width: 34vw;
+  min-width: 0;
+  overflow: hidden;
+}
+
+#song-title-name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+#song-title-meta {
+  margin-top: 0.1rem;
+  font-size: 0.78em;
+  opacity: 0.8;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#song-title-meta:empty {
+  display: none;
 }
 
 .spacer { flex: 1; }

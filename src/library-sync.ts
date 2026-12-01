@@ -15,8 +15,9 @@ import {
   type LibraryFolder,
   type LibrarySong,
 } from './library'
+import { isDifficultySheets } from './sheet-scroll'
 import { isDifficultyLevels } from './theory'
-import type { DifficultyLevels, RawNote } from './types'
+import type { DifficultyLevels, DifficultySheets, RawNote } from './types'
 
 const MANIFEST_NAME = 'pianosmith-library.json'
 const DELETED_NAME = 'pianosmith-deleted.json'
@@ -297,6 +298,7 @@ async function pruneAbsentSongs(keepKeys: Set<string>): Promise<number> {
 type NotesPayload = {
   notes: RawNote[]
   levels?: DifficultyLevels
+  sheets?: DifficultySheets
 }
 
 function normalizeRawNotes(value: unknown): RawNote[] {
@@ -322,11 +324,16 @@ function parseNotesPayload(raw: string | null): NotesPayload {
   try {
     const parsed = JSON.parse(raw) as unknown
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      const body = parsed as { v?: number; notes?: unknown; levels?: unknown }
-      if (body.v === 2) {
+      const body = parsed as { v?: number; notes?: unknown; levels?: unknown; sheets?: unknown }
+      if (body.v === 2 || body.v === 3) {
         const notes = normalizeRawNotes(body.notes)
         const levels = isDifficultyLevels(body.levels) ? body.levels : undefined
-        return levels ? { notes, levels } : { notes }
+        const sheets = isDifficultySheets(body.sheets) ? body.sheets : undefined
+        return {
+          notes,
+          ...(levels ? { levels } : {}),
+          ...(sheets ? { sheets } : {}),
+        }
       }
     }
     // Legacy: flat RawNote[]
@@ -339,11 +346,12 @@ function parseNotesPayload(raw: string | null): NotesPayload {
   }
 }
 
-function serializeNotesPayload(song: Pick<LibrarySong, 'notes' | 'levels'>): string {
+function serializeNotesPayload(song: Pick<LibrarySong, 'notes' | 'levels' | 'sheets'>): string {
   return JSON.stringify({
-    v: 2,
+    v: 3,
     notes: song.notes,
     levels: song.levels ?? null,
+    sheets: song.sheets ?? null,
   })
 }
 
@@ -1038,6 +1046,7 @@ export async function importLibraryBundle(
       data,
       notes: payload.notes,
       ...(payload.levels ? { levels: payload.levels } : {}),
+      ...(payload.sheets ? { sheets: payload.sheets } : {}),
     }
     await putLibrarySong(imported)
     clearDeletedSong(imported)
@@ -1158,6 +1167,7 @@ export async function syncLibrary(): Promise<SyncResult> {
       data,
       notes: payload.notes,
       ...(payload.levels ? { levels: payload.levels } : {}),
+      ...(payload.sheets ? { sheets: payload.sheets } : {}),
     }
     await putLibrarySong(imported)
     clearDeletedSong(imported)

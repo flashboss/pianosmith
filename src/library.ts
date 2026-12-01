@@ -1,5 +1,6 @@
 import { localeTag, t } from './i18n'
-import type { DifficultyLevels, RawNote } from './types'
+import { cloneStoredSheets } from './prepare'
+import type { DifficultyLevels, DifficultySheets, RawNote } from './types'
 
 const DB_NAME = 'pianosmith'
 const DB_VERSION = 3
@@ -43,6 +44,8 @@ export interface LibrarySong extends LibrarySongMeta {
   notes: RawNote[]
   /** Prepared difficulty 0…10 arrangements (hand + color). Absent on legacy songs. */
   levels?: DifficultyLevels
+  /** Sheet analysis (key/meter/chords/rhythms) per difficulty. */
+  sheets?: DifficultySheets
 }
 
 export type LibrarySongInput = {
@@ -53,6 +56,7 @@ export type LibrarySongInput = {
   data: ArrayBuffer
   notes: RawNote[]
   levels?: DifficultyLevels
+  sheets?: DifficultySheets
   duration: number
   folderId?: string
 }
@@ -299,14 +303,17 @@ export async function putLibrarySong(song: LibrarySong): Promise<LibrarySongMeta
     const tx = db.transaction(SONGS, 'readwrite')
     const store = tx.objectStore(SONGS)
     const levels = cloneLevels(song.levels)
+    const sheets = cloneStoredSheets(song.sheets)
     const next: LibrarySong = {
       ...song,
       folderId: song.folderId || ROOT_FOLDER_ID,
       bytes: song.data.byteLength,
       notes: cloneRawNotes(song.notes),
       ...(levels ? { levels } : {}),
+      ...(sheets ? { sheets } : {}),
     }
     if (!levels) delete next.levels
+    if (!sheets) delete next.sheets
     store.put(next)
     // Do not prune here: sync/import batch writes would delete siblings mid-merge while the
     // shared-folder manifest still listed them (browser empty, JSON still complete).
@@ -562,6 +569,7 @@ export async function saveLibrarySong(input: LibrarySongInput): Promise<LibraryS
     const store = tx.objectStore(SONGS)
     const existing = await findBySource(store, source)
     const levels = cloneLevels(input.levels)
+    const sheets = cloneStoredSheets(input.sheets)
     const song: LibrarySong = {
       id: existing?.id || newId('song'),
       title: input.title.slice(0, 180) || 'Audio',
@@ -576,6 +584,7 @@ export async function saveLibrarySong(input: LibrarySongInput): Promise<LibraryS
       data: input.data,
       notes: cloneRawNotes(input.notes),
       ...(levels ? { levels } : {}),
+      ...(sheets ? { sheets } : {}),
     }
     store.put(song)
     await prune(store, song.id)

@@ -1,13 +1,14 @@
 import {
   detectTimeSignature,
   estimateBpm,
+  formatTimeSignature,
   measureSeconds,
   measureSixteenthTicks,
   tempoLabel,
   type TimeSignature,
 } from './meter'
-import { groupChords, rhythmEventsForMeasure, type RhythmDur, type RhythmEvent } from './rhythm'
-import type { NoteEvent } from './types'
+import { groupChords, rhythmEventsForMeasure, type Chord, type RhythmDur, type RhythmEvent } from './rhythm'
+import type { NoteEvent, StoredSheetAnalysis } from './types'
 import { noteLabel, rgba } from './theory'
 
 /** Live scrolling grand-staff view with line wraps filling the page. */
@@ -120,6 +121,16 @@ export function detectKeySignature(notes: NoteEvent[]): KeySignature {
     }
   }
   return { fifths: best.fifths, mode: best.mode, tonicPc: best.tonicPc }
+}
+
+const KEY_PC_SHARP = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'] as const
+const KEY_PC_FLAT = ['C', 'D♭', 'D', 'E♭', 'E', 'F', 'G♭', 'G', 'A♭', 'A', 'B♭', 'B'] as const
+
+/** Human-readable key name for overlays (e.g. "G major", "D♭ minor"). */
+export function formatKeySignature(key: KeySignature): string {
+  const flats = key.fifths < 0
+  const tonic = (flats ? KEY_PC_FLAT : KEY_PC_SHARP)[((key.tonicPc % 12) + 12) % 12]
+  return key.mode === 'minor' ? `${tonic} minor` : `${tonic} major`
 }
 
 function alteredPcs(fifths: number): Set<number> {
@@ -800,11 +811,19 @@ type SheetModel = {
   bpm: number
   timeSig: TimeSignature
   fifths: number
+  key: KeySignature
   beat: number
   measureTicks: number
-  rightChords: ReturnType<typeof groupChords>
-  leftChords: ReturnType<typeof groupChords>
+  rightChords: Chord[]
+  leftChords: Chord[]
   tEnd: number
+}
+
+type MeasureEvents = { treble: RhythmEvent[]; bass: RhythmEvent[] }
+
+/** Full sheet analysis (key/meter/chords/rhythms) — layout stays viewport-dependent. */
+export type SheetAnalysis = SheetModel & {
+  measures: MeasureEvents[]
 }
 
 function buildSheetModel(notes: NoteEvent[]): SheetModel {
@@ -816,6 +835,7 @@ function buildSheetModel(notes: NoteEvent[]): SheetModel {
     bpm,
     timeSig,
     fifths: key.fifths,
+    key,
     beat,
     measureTicks: measureSixteenthTicks(timeSig),
     rightChords: groupChords(notes, 'right', beat),
@@ -824,13 +844,125 @@ function buildSheetModel(notes: NoteEvent[]): SheetModel {
   }
 }
 
-type MeasureEvents = { treble: ReturnType<typeof rhythmEventsForMeasure>; bass: ReturnType<typeof rhythmEventsForMeasure> }
+/** Build key, meter, chords and per-measure rhythm events once (song creation / upgrade). */
+export function buildSheetAnalysis(notes: NoteEvent[]): SheetAnalysis {
+  const model = buildSheetModel(notes)
+  const measureSec = measureSeconds(model.bpm, model.timeSig)
+  const measureCount = Math.max(1, Math.ceil(model.tEnd / Math.max(0.01, measureSec) - 1e-9))
+  const measures: MeasureEvents[] = []
+  for (let i = 0; i < measureCount; i++) {
+    const measureStart = i * measureSec
+    measures.push({
+      treble: rhythmEventsForMeasure(model.rightChords, measureStart, model.beat, model.timeSig),
+      bass: rhythmEventsForMeasure(model.leftChords, measureStart, model.beat, model.timeSig),
+    })
+  }
+  return { ...model, measures }
+}
+
+export function toStoredSheetAnalysis(analysis: SheetAnalysis): StoredSheetAnalysis {
+  return {
+    bpm: analysis.bpm,
+    timeSig: { ...analysis.timeSig },
+    key: { ...analysis.key },
+    beat: analysis.beat,
+    measureTicks: analysis.measureTicks,
+    tEnd: analysis.tEnd,
+    rightChords: analysis.rightChords.map((chord) => ({
+      start: chord.start,
+      end: chord.end,
+      midis: [...chord.midis],
+      color: [chord.color[0], chord.color[1], chord.color[2]] as [number, number, number],
+    })),
+    leftChords: analysis.leftChords.map((chord) => ({
+      start: chord.start,
+      end: chord.end,
+      midis: [...chord.midis],
+      color: [chord.color[0], chord.color[1], chord.color[2]] as [number, number, number],
+    })),
+    measures: analysis.measures.map((measure) => ({
+      treble: measure.treble.map(cloneRhythmEvent),
+      bass: measure.bass.map(cloneRhythmEvent),
+    })),
+  }
+}
+
+function cloneRhythmEvent(event: RhythmEvent): RhythmEvent {
+  return {
+    tick: event.tick,
+    ticks: event.ticks,
+    midis: event.midis ? [...event.midis] : null,
+    color: event.color
+      ? ([event.color[0], event.color[1], event.color[2]] as [number, number, number])
+      : null,
+    dur: event.dur,
+    dots: event.dots,
+    beamable: event.beamable,
+  }
+}
+
+export function fromStoredSheetAnalysis(stored: StoredSheetAnalysis): SheetAnalysis {
+  const timeSig: TimeSignature = { ...stored.timeSig }
+  const key: KeySignature = { ...stored.key }
+  const rightChords: Chord[] = stored.rightChords.map((chord) => ({
+    start: chord.start,
+    end: chord.end,
+    midis: [...chord.midis],
+    color: [chord.color[0], chord.color[1], chord.color[2]] as [number, number, number],
+  }))
+  const leftChords: Chord[] = stored.leftChords.map((chord) => ({
+    start: chord.start,
+    end: chord.end,
+    midis: [...chord.midis],
+    color: [chord.color[0], chord.color[1], chord.color[2]] as [number, number, number],
+  }))
+  const measures: MeasureEvents[] = stored.measures.map((measure) => ({
+    treble: measure.treble.map(cloneRhythmEvent),
+    bass: measure.bass.map(cloneRhythmEvent),
+  }))
+  return {
+    bpm: stored.bpm,
+    timeSig,
+    fifths: key.fifths,
+    key,
+    beat: stored.beat,
+    measureTicks: stored.measureTicks,
+    rightChords,
+    leftChords,
+    tEnd: stored.tEnd,
+    measures,
+  }
+}
+
+export function isStoredSheetAnalysis(value: unknown): value is StoredSheetAnalysis {
+  if (!value || typeof value !== 'object') return false
+  const row = value as Partial<StoredSheetAnalysis>
+  return (
+    Number.isFinite(row.bpm) &&
+    Number.isFinite(row.beat) &&
+    Number.isFinite(row.tEnd) &&
+    Boolean(row.timeSig) &&
+    Boolean(row.key) &&
+    Array.isArray(row.rightChords) &&
+    Array.isArray(row.leftChords) &&
+    Array.isArray(row.measures)
+  )
+}
+
+export function isDifficultySheets(value: unknown): value is StoredSheetAnalysis[] {
+  return Array.isArray(value) && value.length === 11 && value.every(isStoredSheetAnalysis)
+}
+
+export function sheetMetaLabel(analysis: SheetAnalysis): string {
+  return `${formatKeySignature(analysis.key)} · ${formatTimeSignature(analysis.timeSig)} · ♩ = ${analysis.bpm}`
+}
 
 /** Live view: freeze analysis so notation does not morph while the playhead moves. */
 type LiveSheetCache = {
   notes: NoteEvent[]
   notesLen: number
   widthBucket: number
+  analysisToken: SheetAnalysis | null
   model: SheetModel
   measuresPerSystem: number
   eventsByMeasure: Map<number, MeasureEvents>
@@ -838,29 +970,41 @@ type LiveSheetCache = {
 
 let liveSheetCache: LiveSheetCache | null = null
 
+function measuresToMap(measures: MeasureEvents[]): Map<number, MeasureEvents> {
+  const map = new Map<number, MeasureEvents>()
+  for (let i = 0; i < measures.length; i++) map.set(i, measures[i])
+  return map
+}
+
 function liveSheetContext(
   notes: NoteEvent[],
   w: number,
   areaH: number,
   systems: number,
+  analysis: SheetAnalysis | null,
 ): { model: SheetModel; layout: PageLayout; eventsByMeasure: Map<number, MeasureEvents> } {
   const widthBucket = Math.round(w / 48)
   const hit =
     liveSheetCache &&
     liveSheetCache.notes === notes &&
     liveSheetCache.notesLen === notes.length &&
-    liveSheetCache.widthBucket === widthBucket
+    liveSheetCache.widthBucket === widthBucket &&
+    liveSheetCache.analysisToken === analysis
 
   if (!hit) {
-    const model = buildSheetModel(notes)
+    const model = analysis ?? buildSheetModel(notes)
     const layout = pageLayout(w, areaH, model.fifths, model.bpm, model.timeSig, systems)
+    const eventsByMeasure = analysis
+      ? measuresToMap(analysis.measures)
+      : new Map<number, MeasureEvents>()
     const fresh: LiveSheetCache = {
       notes,
       notesLen: notes.length,
       widthBucket,
+      analysisToken: analysis,
       model,
       measuresPerSystem: layout.measuresPerSystem,
-      eventsByMeasure: new Map(),
+      eventsByMeasure,
     }
     liveSheetCache = fresh
     return { model, layout, eventsByMeasure: fresh.eventsByMeasure }
@@ -1009,9 +1153,16 @@ export function drawScrollingSheet(
   keyboardTop: number,
   showNames: boolean,
   sheetTheme: SheetTheme = 'light',
+  analysis: SheetAnalysis | null = null,
 ) {
   const theme = THEMES[sheetTheme === 'dark' ? 'dark' : 'light']
-  const { model, layout, eventsByMeasure } = liveSheetContext(notes, w, keyboardTop - 4, 4)
+  const { model, layout, eventsByMeasure } = liveSheetContext(
+    notes,
+    w,
+    keyboardTop - 4,
+    4,
+    analysis,
+  )
   const { systems, systemSec } = layout
 
   const t = Math.max(0, time)

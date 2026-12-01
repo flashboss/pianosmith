@@ -1,6 +1,6 @@
 import type { NoteEvent } from './types'
 import { drawHand, type HandState } from './hands'
-import { drawScrollingSheet, type SheetTheme } from './sheet-scroll'
+import { drawScrollingSheet, type SheetAnalysis, type SheetTheme } from './sheet-scroll'
 export type { SheetTheme }
 import {
   bestFingerAssignment,
@@ -394,7 +394,7 @@ const FINGER_TIP_DEPTH = [0.1, 0.02, -0.05, 0.01, 0.08] as const
 
 export class Visualizer {
   private notes: NoteEvent[] | null = null
-  private title = ''
+  private sheetAnalysis: SheetAnalysis | null = null
   private showNames = false
   private showHands = true
   private viewMode: ViewMode = 'falling'
@@ -530,8 +530,8 @@ export class Visualizer {
     this.camHi = bounds.hi
   }
 
-  setTitle(title: string) {
-    this.title = title
+  setSheetAnalysis(analysis: SheetAnalysis | null) {
+    this.sheetAnalysis = analysis
   }
 
   setNotes(notes: NoteEvent[] | null) {
@@ -582,6 +582,7 @@ export class Visualizer {
         this.keyboardTop,
         this.showNames,
         this.sheetTheme,
+        this.sheetAnalysis,
       )
     } else {
       this.drawNotes(time, layout)
@@ -599,7 +600,6 @@ export class Visualizer {
       drawHand(this.ctx, this.left, handView)
       drawHand(this.ctx, this.right, handView)
     }
-    this.drawTitle(time)
     this.prev = time
   }
 
@@ -1215,17 +1215,4 @@ export class Visualizer {
     ctx.restore()
   }
 
-  private drawTitle(time: number) {
-    if (!this.title || time > 4.2) return
-    const alpha = time < 3.2 ? 0.8 : Math.max(0, 0.8 * (1 - (time - 3.2)))
-    const ctx = this.ctx
-    ctx.save()
-    ctx.globalAlpha = alpha
-    ctx.fillStyle = '#fff'
-    ctx.font = '600 28px system-ui, sans-serif'
-    ctx.textAlign = 'center'
-    ctx.textBaseline = 'top'
-    ctx.fillText(this.title, this.w / 2, 28)
-    ctx.restore()
-  }
 }
