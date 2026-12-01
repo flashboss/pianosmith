@@ -229,13 +229,20 @@ function spanFits(side: Hand, midis: number[]): boolean {
   return canFingerNotes(side, midis)
 }
 
+/**
+ * Merge only true overlaps / hairline splices of the same pitch.
+ * Do not invent re-attacks from mid-sustain noise (overlap → one sustain).
+ * Do not bridge real release gaps: old 55ms glue ate genuine repeated sixteenths.
+ */
 function merge(notes: RawNote[]): RawNote[] {
+  /** Only stitch broken sustains; anything with a real gap stays two notes. */
+  const SPLICE_GAP = 0.008
   const groups = new Map<number, RawNote[]>()
   const sorted = [...notes].sort((a, b) => a.midi - b.midi || a.start - b.start)
   for (const note of sorted) {
     const group = groups.get(note.midi)
     const prev = group?.[group.length - 1]
-    if (prev && note.start <= prev.end + 0.055) {
+    if (prev && note.start <= prev.end + SPLICE_GAP) {
       prev.end = Math.max(prev.end, note.end)
       prev.velocity = Math.max(prev.velocity, note.velocity)
     } else {
@@ -636,7 +643,7 @@ export function prepareNotes(raw: RawNote[]): NoteEvent[] {
       (note) =>
         note.midi >= 21 &&
         note.midi <= 108 &&
-        note.end - note.start > 0.045 &&
+        note.end - note.start > 0.035 &&
         Number.isFinite(note.start) &&
         Number.isFinite(note.end),
     ),
@@ -658,7 +665,7 @@ export function prepareNotes(raw: RawNote[]): NoteEvent[] {
   // Same reach / crossing calc the animated hands use — freeze cool/warm from it.
   assignHandsLikeEngine(notes)
 
-  return notes.filter((note) => note.end - note.start > 0.045)
+  return notes.filter((note) => note.end - note.start > 0.035)
 }
 
 export function toStoredNotes(notes: NoteEvent[]): StoredNote[] {
