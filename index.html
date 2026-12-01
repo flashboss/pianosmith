@@ -230,12 +230,12 @@
             <input
               id="library-folder-name"
               type="text"
-              maxlength="80"
+              maxlength="180"
               data-i18n-placeholder="folderName"
               placeholder="Folder name"
               autocomplete="off"
             />
-            <button type="submit" data-i18n="folderCreate">Create</button>
+            <button id="library-folder-submit" type="submit" data-i18n="folderCreate">Create</button>
             <button id="library-folder-cancel" type="button" class="ghost" data-i18n="folderCancel">Cancel</button>
           </form>
           <div id="library-sync-panel" class="library-sync-panel" hidden>
@@ -296,6 +296,23 @@
           </div>
           <ul id="library-browser" class="library-browser"></ul>
           <p id="library-empty" class="hint" hidden data-i18n="libraryEmpty">This folder is empty.</p>
+          <div id="library-item-menu" class="library-item-menu" hidden>
+            <button type="button" class="library-item-menu-backdrop" data-library-menu="close" aria-label="Close"></button>
+            <div class="library-item-menu-card" role="dialog" aria-modal="true" aria-labelledby="library-item-menu-title">
+              <p id="library-item-menu-title" class="library-item-menu-title"></p>
+              <div id="library-item-menu-actions" class="library-item-menu-actions">
+                <button id="library-item-rename" type="button" data-library-menu="rename" data-i18n="renameSave">Rename</button>
+                <button id="library-item-move" type="button" data-library-menu="move" data-i18n="moveLabel">Move</button>
+                <button id="library-item-remove" type="button" class="danger" data-library-menu="remove" data-i18n="removeLabel">Remove</button>
+                <button type="button" class="ghost" data-library-menu="close" data-i18n="folderCancel">Cancel</button>
+              </div>
+              <div id="library-item-menu-move" class="library-item-menu-move" hidden>
+                <p class="hint" data-i18n="moveTo">Move to</p>
+                <div id="library-item-menu-destinations" class="library-item-menu-destinations"></div>
+                <button type="button" class="ghost" data-library-menu="move-back" data-i18n="folderCancel">Cancel</button>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
 

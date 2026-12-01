@@ -25,6 +25,7 @@ import {
   createFolder,
   fileSourceKey,
   ensureLibraryReady,
+  folderMoveOptions,
   folderOptions,
   folderPath,
   formatDuration,
@@ -32,9 +33,12 @@ import {
   linkSourceKey,
   listFolders,
   listLibrarySongs,
+  moveFolder,
   moveLibrarySong,
   removeFolder,
   removeLibrarySong,
+  renameFolder,
+  renameLibrarySong,
   saveLibrarySong,
   type LibrarySongMeta,
 } from './library'
@@ -172,6 +176,29 @@ const librarySyncBridgeCode = el<HTMLInputElement>('library-sync-bridge-code')
 const librarySyncBridgeSendBtn = el<HTMLButtonElement>('library-sync-bridge-send')
 const libraryFolderForm = el<HTMLFormElement>('library-folder-form')
 const libraryFolderName = el<HTMLInputElement>('library-folder-name')
+const libraryFolderSubmitBtn = el<HTMLButtonElement>('library-folder-submit')
+const libraryItemMenu = el<HTMLDivElement>('library-item-menu')
+const libraryItemMenuTitle = el<HTMLParagraphElement>('library-item-menu-title')
+const libraryItemMenuActions = el<HTMLDivElement>('library-item-menu-actions')
+const libraryItemMenuMove = el<HTMLDivElement>('library-item-menu-move')
+const libraryItemMenuDestinations = el<HTMLDivElement>('library-item-menu-destinations')
+const libraryItemRemoveBtn = el<HTMLButtonElement>('library-item-remove')
+
+type LibraryNameFormMode =
+  | { kind: 'create-folder' }
+  | { kind: 'rename-folder'; id: string }
+  | { kind: 'rename-song'; id: string }
+
+type LibraryItemMenuTarget = {
+  kind: 'folder' | 'song'
+  id: string
+  title: string
+  folderId: string
+  moveOptions: Array<{ id: string; label: string }>
+}
+
+let libraryNameFormMode: LibraryNameFormMode = { kind: 'create-folder' }
+let libraryItemMenuTarget: LibraryItemMenuTarget | null = null
 const libraryBridge = new LibraryBridge()
 let librarySyncBusy = false
 let libraryBridgePulling = false
@@ -775,18 +802,95 @@ async function refreshLibraryButton() {
   }
 }
 
+function hideLibraryItemMenu() {
+  libraryItemMenu.hidden = true
+  libraryItemMenuActions.hidden = false
+  libraryItemMenuMove.hidden = true
+  libraryItemMenuDestinations.replaceChildren()
+  libraryItemMenuTarget = null
+}
+
+function showLibraryItemMovePanel() {
+  const target = libraryItemMenuTarget
+  if (!target) return
+  libraryItemMenuActions.hidden = true
+  libraryItemMenuMove.hidden = false
+  libraryItemMenuDestinations.replaceChildren()
+  for (const option of target.moveOptions) {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.dataset.libraryMenu = 'move-to'
+    button.dataset.id = option.id
+    button.textContent = option.label
+    if (option.id === (target.folderId || ROOT_FOLDER_ID)) button.disabled = true
+    libraryItemMenuDestinations.append(button)
+  }
+  queueMicrotask(() => {
+    const first = libraryItemMenuDestinations.querySelector<HTMLElement>('button:not([disabled])')
+    focusTvEl(first || libraryItemMenu.querySelector<HTMLElement>('[data-library-menu="move-back"]'))
+  })
+}
+
+function openLibraryItemMenu(target: LibraryItemMenuTarget) {
+  hideFolderForm()
+  hideSyncPanel()
+  libraryItemMenuTarget = target
+  libraryItemMenuTitle.textContent = target.title
+  libraryItemRemoveBtn.textContent = target.kind === 'folder' ? t('deleteLabel') : t('removeLabel')
+  libraryItemRemoveBtn.dataset.i18n = target.kind === 'folder' ? 'deleteLabel' : 'removeLabel'
+  libraryItemMenuActions.hidden = false
+  libraryItemMenuMove.hidden = true
+  libraryItemMenuDestinations.replaceChildren()
+  libraryItemMenu.hidden = false
+  queueMicrotask(() => focusTvEl(el<HTMLButtonElement>('library-item-rename')))
+}
+
 function hideFolderForm() {
   libraryFolderForm.hidden = true
   libraryFolderName.value = ''
+  libraryNameFormMode = { kind: 'create-folder' }
+  libraryFolderName.maxLength = 80
+  libraryFolderName.placeholder = t('folderName')
+  libraryFolderName.dataset.i18nPlaceholder = 'folderName'
+  libraryFolderSubmitBtn.textContent = t('folderCreate')
+  libraryFolderSubmitBtn.dataset.i18n = 'folderCreate'
   libraryNewFolderBtn.hidden = false
 }
 
-function showFolderForm() {
+function showLibraryNameForm(mode: LibraryNameFormMode, currentName = '') {
+  hideLibraryItemMenu()
   hideSyncPanel()
+  libraryNameFormMode = mode
   libraryFolderForm.hidden = false
   libraryNewFolderBtn.hidden = true
+  if (mode.kind === 'create-folder') {
+    libraryFolderName.maxLength = 80
+    libraryFolderName.placeholder = t('folderName')
+    libraryFolderName.dataset.i18nPlaceholder = 'folderName'
+    libraryFolderSubmitBtn.textContent = t('folderCreate')
+    libraryFolderSubmitBtn.dataset.i18n = 'folderCreate'
+    libraryFolderName.value = ''
+  } else if (mode.kind === 'rename-folder') {
+    libraryFolderName.maxLength = 80
+    libraryFolderName.placeholder = t('folderName')
+    libraryFolderName.dataset.i18nPlaceholder = 'folderName'
+    libraryFolderSubmitBtn.textContent = t('renameSave')
+    libraryFolderSubmitBtn.dataset.i18n = 'renameSave'
+    libraryFolderName.value = currentName
+  } else {
+    libraryFolderName.maxLength = 180
+    libraryFolderName.placeholder = t('songName')
+    libraryFolderName.dataset.i18nPlaceholder = 'songName'
+    libraryFolderSubmitBtn.textContent = t('renameSave')
+    libraryFolderSubmitBtn.dataset.i18n = 'renameSave'
+    libraryFolderName.value = currentName
+  }
   libraryFolderName.focus()
   libraryFolderName.select()
+}
+
+function showFolderForm() {
+  showLibraryNameForm({ kind: 'create-folder' })
 }
 
 function formatSyncWhen(at: number | null): string {
@@ -904,6 +1008,7 @@ function hideSyncPanel() {
 }
 
 function showSyncPanel() {
+  hideLibraryItemMenu()
   hideFolderForm()
   librarySyncPanel.hidden = false
   librarySyncOpenBtn.setAttribute('aria-expanded', 'true')
@@ -1020,6 +1125,7 @@ function appendLibraryRow(options: {
   title: string
   meta: string
   folderId?: string
+  moveOptions?: Array<{ id: string; label: string }>
 }) {
   const row = document.createElement('li')
   row.className = options.kind === 'folder' ? 'library-item is-folder' : 'library-item'
@@ -1043,31 +1149,18 @@ function appendLibraryRow(options: {
   const actions = document.createElement('div')
   actions.className = 'library-actions'
 
-  // Native <select> steals the remote on Tizen; move stays available on phone/desktop.
-  if (options.kind === 'song' && !isSmartTvUi()) {
-    const move = document.createElement('select')
-    move.className = 'library-move'
-    move.dataset.library = 'move'
-    move.dataset.id = options.id
-    move.setAttribute('aria-label', t('moveSong', { title: options.title }))
-    for (const option of libraryMoveOptions) {
-      const node = document.createElement('option')
-      node.value = option.id
-      node.textContent = option.label
-      if (option.id === (options.folderId || ROOT_FOLDER_ID)) node.selected = true
-      move.append(node)
-    }
-    actions.append(move)
-  }
-
-  const remove = document.createElement('button')
-  remove.type = 'button'
-  remove.className = 'library-remove'
-  remove.dataset.library = options.kind === 'folder' ? 'remove-folder' : 'remove'
-  remove.dataset.id = options.id
-  remove.setAttribute('aria-label', options.kind === 'folder' ? t('deleteFolder', { title: options.title }) : t('removeSong', { title: options.title }))
-  remove.textContent = '×'
-  actions.append(remove)
+  const more = document.createElement('button')
+  more.type = 'button'
+  more.className = 'library-more'
+  more.dataset.library = 'menu'
+  more.dataset.id = options.id
+  more.dataset.kind = options.kind
+  more.dataset.title = options.title
+  more.dataset.folderId = options.folderId || ROOT_FOLDER_ID
+  more.dataset.moveOptions = JSON.stringify(options.moveOptions || libraryMoveOptions)
+  more.setAttribute('aria-label', t('libraryActions', { title: options.title }))
+  more.textContent = '⋯'
+  actions.append(more)
 
   row.append(main, actions)
   libraryBrowser.append(row)
@@ -1088,11 +1181,14 @@ async function renderLibraryBrowser() {
     libraryMoveOptions = moves
     renderLibraryPath(path)
     for (const folder of folders) {
+      const destinations = await folderMoveOptions(folder.id)
       appendLibraryRow({
         kind: 'folder',
         id: folder.id,
         title: folder.name,
         meta: t('folder'),
+        folderId: folder.parentId || ROOT_FOLDER_ID,
+        moveOptions: destinations,
       })
     }
     for (const song of songs) {
@@ -1135,6 +1231,7 @@ function afterLayout(): Promise<void> {
 }
 
 async function openLibraryModal() {
+  hideLibraryItemMenu()
   hideFolderForm()
   hideSyncPanel()
   libraryModal.hidden = false
@@ -1178,6 +1275,7 @@ async function openLibraryModal() {
 
 function closeLibraryModal() {
   libraryModal.hidden = true
+  hideLibraryItemMenu()
   hideFolderForm()
   hideSyncPanel()
   libraryOpenBtn.setAttribute('aria-expanded', 'false')
@@ -1486,6 +1584,7 @@ libraryModal.addEventListener('click', (event) => {
   }
   if (action === 'goto') {
     currentLibraryFolder = id
+    hideLibraryItemMenu()
     hideFolderForm()
     void renderLibraryBrowser().then(() => {
       queueMicrotask(focusLibraryBrowserContents)
@@ -1494,6 +1593,7 @@ libraryModal.addEventListener('click', (event) => {
   }
   if (action === 'enter' && id) {
     currentLibraryFolder = id
+    hideLibraryItemMenu()
     hideFolderForm()
     void renderLibraryBrowser().then(() => {
       queueMicrotask(focusLibraryBrowserContents)
@@ -1504,38 +1604,93 @@ libraryModal.addEventListener('click', (event) => {
     void loadSaved(id)
     return
   }
-  if (action === 'remove' && id) {
-    void removeSaved(id)
+  if (action === 'menu' && id) {
+    let moveOptions = libraryMoveOptions
+    try {
+      const parsed = JSON.parse(target.dataset.moveOptions || '[]') as Array<{ id: string; label: string }>
+      if (Array.isArray(parsed) && parsed.length) moveOptions = parsed
+    } catch {
+      /* keep defaults */
+    }
+    openLibraryItemMenu({
+      kind: target.dataset.kind === 'folder' ? 'folder' : 'song',
+      id,
+      title: target.dataset.title || '',
+      folderId: target.dataset.folderId || ROOT_FOLDER_ID,
+      moveOptions,
+    })
+  }
+})
+
+libraryItemMenu.addEventListener('click', (event) => {
+  const target = (event.target as HTMLElement | null)?.closest('[data-library-menu]') as HTMLElement | null
+  if (!target || !libraryItemMenu.contains(target)) return
+  const action = target.dataset.libraryMenu
+  const item = libraryItemMenuTarget
+  if (action === 'close') {
+    hideLibraryItemMenu()
     return
   }
-  if (action === 'remove-folder' && id) {
-    void removeFolder(id)
+  if (action === 'move-back') {
+    libraryItemMenuMove.hidden = true
+    libraryItemMenuActions.hidden = false
+    queueMicrotask(() => focusTvEl(el<HTMLButtonElement>('library-item-rename')))
+    return
+  }
+  if (!item) return
+  if (action === 'rename') {
+    hideLibraryItemMenu()
+    showLibraryNameForm(
+      item.kind === 'folder' ? { kind: 'rename-folder', id: item.id } : { kind: 'rename-song', id: item.id },
+      item.title,
+    )
+    return
+  }
+  if (action === 'move') {
+    showLibraryItemMovePanel()
+    return
+  }
+  if (action === 'move-to') {
+    const folderId = target.dataset.id || ROOT_FOLDER_ID
+    const moving = item
+    hideLibraryItemMenu()
+    const task =
+      moving.kind === 'folder' ? moveFolder(moving.id, folderId) : moveLibrarySong(moving.id, folderId)
+    void task
       .then(async () => {
-        if (currentLibraryFolder === id) currentLibraryFolder = ROOT_FOLDER_ID
-        await refreshLibraryButton()
         await renderLibraryBrowser()
         maybeAutoSyncLibrary()
       })
       .catch((error: unknown) => {
-        toast(error instanceof Error ? error.message : t('deleteFolderFail'))
+        toast(
+          error instanceof Error
+            ? error.message
+            : moving.kind === 'folder'
+              ? t('moveFolderFail')
+              : t('moveSongFail'),
+        )
+        void renderLibraryBrowser()
       })
+    return
   }
-})
-
-libraryBrowser.addEventListener('change', (event) => {
-  const select = event.target as HTMLSelectElement | null
-  if (!select || select.dataset.library !== 'move' || !select.dataset.id) return
-  const songId = select.dataset.id
-  const folderId = select.value
-  void moveLibrarySong(songId, folderId)
-    .then(async () => {
-      await renderLibraryBrowser()
-      maybeAutoSyncLibrary()
-    })
-    .catch((error: unknown) => {
-      toast(error instanceof Error ? error.message : t('moveSongFail'))
-      void renderLibraryBrowser()
-    })
+  if (action === 'remove') {
+    const removing = item
+    hideLibraryItemMenu()
+    if (removing.kind === 'folder') {
+      void removeFolder(removing.id)
+        .then(async () => {
+          if (currentLibraryFolder === removing.id) currentLibraryFolder = ROOT_FOLDER_ID
+          await refreshLibraryButton()
+          await renderLibraryBrowser()
+          maybeAutoSyncLibrary()
+        })
+        .catch((error: unknown) => {
+          toast(error instanceof Error ? error.message : t('deleteFolderFail'))
+        })
+      return
+    }
+    void removeSaved(removing.id)
+  }
 })
 
 libraryNewFolderBtn.addEventListener('click', showFolderForm)
@@ -1669,12 +1824,31 @@ renderSyncBridgeStatus('idle')
 
 libraryFolderForm.addEventListener('submit', (event) => {
   event.preventDefault()
-  void createFolder(libraryFolderName.value, currentLibraryFolder)
-    .then(async () => {
-      hideFolderForm()
-      await renderLibraryBrowser()
-      maybeAutoSyncLibrary()
-    })
+  const name = libraryFolderName.value
+  const mode = libraryNameFormMode
+  const done = async () => {
+    hideFolderForm()
+    await renderLibraryBrowser()
+    maybeAutoSyncLibrary()
+  }
+  if (mode.kind === 'rename-folder') {
+    void renameFolder(mode.id, name)
+      .then(done)
+      .catch((error: unknown) => {
+        toast(error instanceof Error ? error.message : t('renameFail'))
+      })
+    return
+  }
+  if (mode.kind === 'rename-song') {
+    void renameLibrarySong(mode.id, name)
+      .then(done)
+      .catch((error: unknown) => {
+        toast(error instanceof Error ? error.message : t('renameFail'))
+      })
+    return
+  }
+  void createFolder(name, currentLibraryFolder)
+    .then(done)
     .catch((error: unknown) => {
       toast(error instanceof Error ? error.message : t('createFolderFail'))
     })

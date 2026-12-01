@@ -404,6 +404,24 @@ export async function folderOptions(): Promise<Array<{ id: string; label: string
   ]
 }
 
+/** Folder destinations excluding `folderId` and its descendants (no cycles). */
+export async function folderMoveOptions(folderId: string): Promise<Array<{ id: string; label: string }>> {
+  if (!folderId) return folderOptions()
+  const folders = await listAllFolders()
+  const blocked = new Set<string>([folderId])
+  let grew = true
+  while (grew) {
+    grew = false
+    for (const folder of folders) {
+      const parent = folder.parentId || ROOT_FOLDER_ID
+      if (!blocked.has(parent) || blocked.has(folder.id)) continue
+      blocked.add(folder.id)
+      grew = true
+    }
+  }
+  return (await folderOptions()).filter((option) => !blocked.has(option.id))
+}
+
 export async function createFolder(name: string, parentId = ROOT_FOLDER_ID): Promise<LibraryFolder> {
   const cleaned = cleanName(name)
   if (!cleaned) throw new Error(t('folderNameRequired'))
@@ -425,6 +443,46 @@ export async function createFolder(name: string, parentId = ROOT_FOLDER_ID): Pro
     await txDone(tx)
   })
   return folder
+}
+
+export async function renameFolder(id: string, name: string): Promise<LibraryFolder> {
+  if (!id) throw new Error(t('folderInvalid'))
+  const cleaned = cleanName(name)
+  if (!cleaned) throw new Error(t('folderNameRequired'))
+  return withDb(async (db) => {
+    const tx = db.transaction(FOLDERS, 'readwrite')
+    const store = tx.objectStore(FOLDERS)
+    const folder = (await requestToPromise(store.get(id))) as LibraryFolder | undefined
+    if (!folder) throw new Error(t('folderNotFound'))
+    const parentId = folder.parentId || ROOT_FOLDER_ID
+    const siblings = ((await requestToPromise(store.getAll())) as LibraryFolder[]).filter(
+      (row) => row.id !== id && (row.parentId || ROOT_FOLDER_ID) === parentId,
+    )
+    if (siblings.some((row) => row.name.toLowerCase() === cleaned.toLowerCase())) {
+      throw new Error(t('folderExists'))
+    }
+    folder.name = cleaned
+    folder.updatedAt = Date.now()
+    store.put(folder)
+    await txDone(tx)
+    return folder
+  })
+}
+
+export async function renameLibrarySong(id: string, title: string): Promise<LibrarySongMeta> {
+  const cleaned = title.replace(/[\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 180)
+  if (!cleaned) throw new Error(t('songNameRequired'))
+  return withDb(async (db) => {
+    const tx = db.transaction(SONGS, 'readwrite')
+    const store = tx.objectStore(SONGS)
+    const song = (await requestToPromise(store.get(id))) as LibrarySong | undefined
+    if (!song) throw new Error(t('songNotFound'))
+    song.title = cleaned
+    song.updatedAt = Date.now()
+    store.put(song)
+    await txDone(tx)
+    return toMeta(song)
+  })
 }
 
 export async function removeFolder(id: string): Promise<void> {
@@ -518,6 +576,48 @@ export async function moveLibrarySong(id: string, folderId: string): Promise<voi
     song.folderId = target
     song.updatedAt = Date.now()
     songs.put(song)
+    await txDone(tx)
+  })
+}
+
+export async function moveFolder(id: string, parentId: string): Promise<void> {
+  if (!id) throw new Error(t('folderInvalid'))
+  const target = parentId || ROOT_FOLDER_ID
+  if (target === id) throw new Error(t('folderMoveIntoSelf'))
+
+  const folders = await listAllFolders()
+  const byId = new Map(folders.map((folder) => [folder.id, folder]))
+  const folder = byId.get(id)
+  if (!folder) throw new Error(t('folderNotFound'))
+  if ((folder.parentId || ROOT_FOLDER_ID) === target) return
+
+  if (target) {
+    if (!byId.has(target)) throw new Error(t('folderNotFound'))
+    // Walking up from the destination must not hit the folder being moved.
+    let cursor: string | undefined = target
+    const seen = new Set<string>()
+    while (cursor && !seen.has(cursor)) {
+      if (cursor === id) throw new Error(t('folderMoveIntoSelf'))
+      seen.add(cursor)
+      cursor = byId.get(cursor)?.parentId || undefined
+    }
+  }
+
+  const siblings = folders.filter(
+    (row) => row.id !== id && (row.parentId || ROOT_FOLDER_ID) === target,
+  )
+  if (siblings.some((row) => row.name.toLowerCase() === folder.name.toLowerCase())) {
+    throw new Error(t('folderExists'))
+  }
+
+  await withDb(async (db) => {
+    const tx = db.transaction(FOLDERS, 'readwrite')
+    const store = tx.objectStore(FOLDERS)
+    const row = (await requestToPromise(store.get(id))) as LibraryFolder | undefined
+    if (!row) throw new Error(t('folderNotFound'))
+    row.parentId = target
+    row.updatedAt = Date.now()
+    store.put(row)
     await txDone(tx)
   })
 }

@@ -917,18 +917,7 @@ h1 {
   flex-shrink: 0;
 }
 
-.library-move {
-  max-width: 132px;
-  min-height: 36px;
-  border-radius: 10px;
-  border: 1px solid var(--line);
-  background: rgba(255, 255, 255, 0.06);
-  color: #fff;
-  padding: 0 8px;
-  font-size: 12px;
-}
-
-.library-remove {
+.library-more {
   width: 36px;
   min-width: 36px;
   min-height: 36px;
@@ -936,21 +925,77 @@ h1 {
   border-radius: 999px;
   font-size: 18px;
   line-height: 1;
-  color: rgba(255, 255, 255, 0.75);
+  letter-spacing: 0.04em;
+  color: rgba(255, 255, 255, 0.8);
   flex-shrink: 0;
 }
 
-.is-tv .library-remove:focus,
-.is-tv .library-remove:focus-visible {
-  border-color: #e10600;
-  color: #fff;
-  outline-color: #e10600;
+.library-item-menu {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: grid;
+  place-items: center;
+  padding: 16px;
 }
 
-.library-remove:hover,
-.library-remove:focus-visible {
-  border-color: #e10600;
-  color: #fff;
+.library-item-menu[hidden] {
+  display: none;
+}
+
+.library-item-menu-backdrop {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  border-radius: inherit;
+  background: rgba(0, 0, 0, 0.45);
+  padding: 0;
+  min-height: 0;
+}
+
+.library-item-menu-card {
+  position: relative;
+  z-index: 1;
+  width: min(320px, 100%);
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: #1a100c;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
+}
+
+.library-item-menu-title {
+  margin: 0;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.library-item-menu-actions,
+.library-item-menu-move {
+  display: grid;
+  gap: 8px;
+}
+
+.library-item-menu-actions button,
+.library-item-menu-move button,
+.library-item-menu-destinations button {
+  width: 100%;
+}
+
+.library-item-menu-actions button.danger {
+  border-color: rgba(225, 6, 0, 0.55);
+  color: #ffb4b0;
+}
+
+.library-item-menu-destinations {
+  display: grid;
+  gap: 6px;
+  max-height: min(40vh, 260px);
+  overflow: auto;
 }
 
 #library-empty {
