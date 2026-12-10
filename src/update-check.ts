@@ -3,7 +3,10 @@ import { t } from './i18n'
 const GITHUB_REPO = 'flashboss/pianosmith'
 const RELEASES_URL = `https://github.com/${GITHUB_REPO}/releases`
 const CACHE_KEY = 'pianosmith.updateCheck.v2'
-const DISMISS_KEY = 'pianosmith.updateDismissed'
+/** Session-only: hide after click until the tab/window is gone. Never permanent. */
+const DISMISS_KEY = 'pianosmith.updateDismissed.session'
+/** Legacy permanent key from an earlier build — always cleared. */
+const LEGACY_DISMISS_KEY = 'pianosmith.updateDismissed'
 const CACHE_MS = 6 * 60 * 60 * 1000
 
 const ASSET_PATTERNS: Record<string, RegExp[]> = {
@@ -148,9 +151,17 @@ function findAssetForOs(assets: GithubAsset[], os: string): GithubAsset | null {
   return null
 }
 
+function clearLegacyDismiss(): void {
+  try {
+    localStorage.removeItem(LEGACY_DISMISS_KEY)
+  } catch {
+    /* ignore */
+  }
+}
+
 function readDismissedVersion(): string {
   try {
-    return String(localStorage.getItem(DISMISS_KEY) || '').trim()
+    return String(sessionStorage.getItem(DISMISS_KEY) || '').trim()
   } catch {
     return ''
   }
@@ -158,13 +169,17 @@ function readDismissedVersion(): string {
 
 function dismissVersion(version: string): void {
   try {
-    localStorage.setItem(DISMISS_KEY, version.replace(/^v/i, ''))
+    sessionStorage.setItem(DISMISS_KEY, version.replace(/^v/i, ''))
   } catch {
     /* ignore */
   }
 }
 
-/** Show only if GitHub is newer than this build, and not dismissed for that release. */
+/**
+ * Show when GitHub is newer than this running build.
+ * A click only hides for the current browser session — if the user never
+ * installs, the button comes back on the next launch instead of vanishing forever.
+ */
 function shouldShowUpdate(latest: string): boolean {
   if (!isNewerVersion(latest, APP_VERSION)) return false
   const dismissed = readDismissedVersion()
@@ -279,6 +294,7 @@ async function runUpdateCheck(force = false): Promise<void> {
 
 /** Check GitHub for a newer release and show Update buttons when needed. */
 export async function initUpdateCheck(): Promise<void> {
+  clearLegacyDismiss()
   await runUpdateCheck(false)
   // After install/restart, a later tab focus should clear a stale banner.
   document.addEventListener('visibilitychange', () => {
