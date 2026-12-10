@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#050505" />
+    <meta
+      name="description"
+      content="PianoSmith 1.0.3 — smoother transcription, more reliable music-link downloads, and polished desktop installers."
+    />
+    <meta property="og:title" content="PianoSmith 1.0.3 — PianoSmith" />
+    <meta
+      property="og:description"
+      content="A smoother app while notes are transcribed, better downloads from music links, and clearer desktop installs for your computer."
+    />
+    <meta property="og:image" content="https://pianosmith.vige.it/hero-piano.jpg" />
+    <title>PianoSmith 1.0.3 — PianoSmith</title>
+    <link rel="icon" href="../favicon.svg" type="image/svg+xml" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600&family=Syne:wght@700;800&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="../styles.css" />
+    <script src="../i18n.js" defer></script>
+  </head>
+  <body class="article-page" data-i18n-title="news103Title">
+    <header class="article-top">
+      <a class="brand-link" href="../">PianoSmith</a>
+      <a class="back-link" href="./" data-i18n="newsBack">← News</a>
+    </header>
+
+    <main class="article">
+      <p class="article-meta">
+        <time datetime="2026-12-10">10 Dec 2026</time>
+      </p>
+      <h1 data-i18n="news103Title">PianoSmith 1.0.3 is here</h1>
+      <p class="lede" data-i18n="news103Lede">
+        A smoother app while notes are transcribed, more reliable downloads from music links, and clearer desktop installs for your computer.
+      </p>
+
+      <section>
+        <h2 data-i18n="news103SmoothTitle">The app stays responsive while it listens</h2>
+        <p data-i18n="news103SmoothBody">
+          Turning a song into falling notes used to make the page feel frozen. Transcription now runs in the background, so you can keep using the interface while PianoSmith works through the audio.
+        </p>
+      </section>
+
+      <section>
+        <h2 data-i18n="news103LinksTitle">Music links download more reliably</h2>
+        <p data-i18n="news103LinksBody">
+          YouTube and similar links sometimes failed after recent streaming changes. PianoSmith 1.0.3 updates how audio is fetched so more tracks download successfully again. If a link still fails, you can always drop in an audio or MIDI file instead.
+        </p>
+      </section>
+
+      <section>
+        <h2 data-i18n="news103DesktopTitle">Desktop apps that look and start better</h2>
+        <p data-i18n="news103DesktopBody">
+          macOS, Windows, and Linux packages now carry proper app icons. Opening the app starts the local server and opens your browser for you. Windows also gains an MSIX install option. On the website, Download picks a package for your operating system.
+        </p>
+      </section>
+
+      <section>
+        <h2 data-i18n="news103PortTitle">Fewer clashes with other apps on your computer</h2>
+        <p data-i18n="news103PortBody">
+          If another program is already using the usual local address, PianoSmith chooses the next free one automatically. A second copy of PianoSmith reuses the instance that is already running instead of fighting over the same port.
+        </p>
+      </section>
+
+      <section>
+        <h2 data-i18n="news103SyncTitle">Shared-folder sync is clearer</h2>
+        <p data-i18n="news103SyncBody">
+          When a linked library folder was no longer available, the app could still show the old name and then fail on Sync now. It now notices the missing folder so you can link it again without guessing.
+        </p>
+      </section>
+
+      <p class="article-cta">
+        <a class="btn primary" href="../" data-i18n="news103Download">Download</a>
+        <a
+          class="btn ghost"
+          href="https://github.com/flashboss/pianosmith/releases/tag/v1.0.3"
+          data-i18n="news103Release"
+          >GitHub release</a
+        >
+      </p>
+    </main>
+
+    <footer>
+      <p data-i18n="licenseLine">MIT License · © 2026 Luca Stancapiano</p>
+      <p>
+        <a href="https://github.com/flashboss/pianosmith" data-i18n="source">Source</a>
+        ·
+        <a href="https://github.com/flashboss/pianosmith/blob/main/LICENSE" data-i18n="license">License</a>
+      </p>
+    </footer>
+  </body>
+</html>

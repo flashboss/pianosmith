@@ -35,6 +35,26 @@
       newsMidiTitle: 'MIDI keyboard & wait-for-keys practice',
       newsMidiLede:
         'Playback can pause on each chord until you play those keys — on one device, or with the display on a TV and the keyboard on another.',
+      news103Title: 'PianoSmith 1.0.3 is here',
+      news103Lede:
+        'A smoother app while notes are transcribed, more reliable downloads from music links, and clearer desktop installs for your computer.',
+      news103SmoothTitle: 'The app stays responsive while it listens',
+      news103SmoothBody:
+        'Turning a song into falling notes used to make the page feel frozen. Transcription now runs in the background, so you can keep using the interface while PianoSmith works through the audio.',
+      news103LinksTitle: 'Music links download more reliably',
+      news103LinksBody:
+        'YouTube and similar links sometimes failed after recent streaming changes. PianoSmith 1.0.3 updates how audio is fetched so more tracks download successfully again. If a link still fails, you can always drop in an audio or MIDI file instead.',
+      news103DesktopTitle: 'Desktop apps that look and start better',
+      news103DesktopBody:
+        'macOS, Windows, and Linux packages now carry proper app icons. Opening the app starts the local server and opens your browser for you. Windows also gains an MSIX install option. On the website, Download picks a package for your operating system.',
+      news103PortTitle: 'Fewer clashes with other apps on your computer',
+      news103PortBody:
+        'If another program is already using the usual local address, PianoSmith chooses the next free one automatically. A second copy of PianoSmith reuses the instance that is already running instead of fighting over the same port.',
+      news103SyncTitle: 'Shared-folder sync is clearer',
+      news103SyncBody:
+        'When a linked library folder was no longer available, the app could still show the old name and then fail on Sync now. It now notices the missing folder so you can link it again without guessing.',
+      news103Download: 'Download',
+      news103Release: 'GitHub release',
       midiDocWhatTitle: 'What it does',
       midiDocWhatBody:
         'In Options → Practice, turn on Wait for keys. While a song plays, PianoSmith freezes on each chord until those MIDI notes are held. Difficulty still controls which notes appear. The MIDI button in Options still exports a file; this feature is live keyboard input.',
@@ -102,6 +122,26 @@
       newsMidiTitle: 'Tastiera MIDI e modalità aspetta i tasti',
       newsMidiLede:
         'Lo scorrimento può fermarsi su ogni accordo finché non suoni quei tasti — sullo stesso dispositivo, o con lo schermo sulla TV e la tastiera su un altro.',
+      news103Title: 'È arrivata PianoSmith 1.0.3',
+      news103Lede:
+        'App più fluida mentre trascrive le note, download dai link musicali più affidabili e installazioni desktop più chiare.',
+      news103SmoothTitle: 'L’app resta utilizzabile mentre ascolta',
+      news103SmoothBody:
+        'Trasformare un brano in note che scendono faceva sembrare la pagina bloccata. Ora la trascrizione gira in background: puoi continuare a usare l’interfaccia mentre PianoSmith elabora l’audio.',
+      news103LinksTitle: 'I link musicali si scaricano meglio',
+      news103LinksBody:
+        'YouTube e link simili a volte fallivano dopo i recenti cambiamenti dello streaming. La 1.0.3 aggiorna il modo in cui viene preso l’audio, così più brani tornano a scaricarsi. Se un link non funziona ancora, puoi sempre trascinare un file audio o MIDI.',
+      news103DesktopTitle: 'App per computer più curate all’avvio',
+      news103DesktopBody:
+        'I pacchetti macOS, Windows e Linux hanno icone dedicate. Aprendo l’app si avvia il server locale e si apre il browser. Su Windows c’è anche l’installazione MSIX. Sul sito, Scarica sceglie il pacchetto per il tuo sistema.',
+      news103PortTitle: 'Meno conflitti con altre app sul computer',
+      news103PortBody:
+        'Se un altro programma usa già l’indirizzo locale abituale, PianoSmith sceglie automaticamente il successivo libero. Una seconda copia riusa l’istanza già in esecuzione invece di litigare sulla stessa porta.',
+      news103SyncTitle: 'La sync della cartella condivisa è più chiara',
+      news103SyncBody:
+        'Quando la cartella collegata non era più disponibile, l’app poteva ancora mostrare il vecchio nome e poi fallire su Sincronizza ora. Ora si accorge della cartella mancante, così puoi ricollegarla senza indovinare.',
+      news103Download: 'Scarica',
+      news103Release: 'Release su GitHub',
       midiDocWhatTitle: 'Cosa fa',
       midiDocWhatBody:
         'In Opzioni → Studio, attiva Aspetta i tasti. Durante il brano PianoSmith si ferma su ogni accordo finché non tieni quelle note MIDI. La difficoltà continua a scegliere quali note vedere. Il pulsante MIDI in Opzioni esporta ancora un file; questa funzione è l’input live dalla tastiera.',
@@ -169,6 +209,26 @@
       newsMidiTitle: 'Clavier MIDI et mode attendre les touches',
       newsMidiLede:
         'La lecture peut s’arrêter sur chaque accord jusqu’à ce que vous jouiez ces touches — sur un seul appareil, ou avec l’écran sur une TV et le clavier sur un autre.',
+      news103Title: 'PianoSmith 1.0.3 est disponible',
+      news103Lede:
+        'Une app plus fluide pendant la transcription, des téléchargements de liens musicaux plus fiables, et des installs bureau plus claires.',
+      news103SmoothTitle: 'L’app reste réactive pendant qu’elle écoute',
+      news103SmoothBody:
+        'Transformer un morceau en notes qui tombent pouvait figer la page. La transcription tourne maintenant en arrière-plan : vous pouvez continuer à utiliser l’interface pendant que PianoSmith analyse l’audio.',
+      news103LinksTitle: 'Les liens musicaux se téléchargent mieux',
+      news103LinksBody:
+        'YouTube et des liens similaires échouaient parfois après les récents changements de streaming. La 1.0.3 met à jour la façon dont l’audio est récupéré pour que plus de titres se téléchargent à nouveau. Si un lien échoue encore, déposez un fichier audio ou MIDI.',
+      news103DesktopTitle: 'Apps bureau plus soignées au démarrage',
+      news103DesktopBody:
+        'Les paquets macOS, Windows et Linux ont de vraies icônes. Lancer l’app démarre le serveur local et ouvre le navigateur. Windows gagne aussi une option MSIX. Sur le site, Télécharger choisit le paquet pour votre système.',
+      news103PortTitle: 'Moins de conflits avec d’autres apps',
+      news103PortBody:
+        'Si un autre programme utilise déjà l’adresse locale habituelle, PianoSmith choisit automatiquement la suivante libre. Une seconde copie réutilise l’instance déjà lancée au lieu de se battre pour le même port.',
+      news103SyncTitle: 'La sync du dossier partagé est plus claire',
+      news103SyncBody:
+        'Quand le dossier lié n’était plus disponible, l’app pouvait encore afficher l’ancien nom puis échouer sur Sync now. Elle détecte maintenant le dossier manquant pour que vous puissiez le relier sans deviner.',
+      news103Download: 'Télécharger',
+      news103Release: 'Release GitHub',
       licenseLine: 'Licence MIT · © 2026 Luca Stancapiano',
       source: 'Code source',
       license: 'Licence',
@@ -207,6 +267,26 @@
       newsMidiTitle: 'Teclado MIDI y modo esperar teclas',
       newsMidiLede:
         'La reproducción puede pausarse en cada acorde hasta que toques esas teclas — en un solo dispositivo, o con la pantalla en la TV y el teclado en otro.',
+      news103Title: 'Llega PianoSmith 1.0.3',
+      news103Lede:
+        'Una app más fluida al transcribir notas, descargas de enlaces musicales más fiables e instalaciones de escritorio más claras.',
+      news103SmoothTitle: 'La app sigue respondiendo mientras escucha',
+      news103SmoothBody:
+        'Convertir una canción en notas que caen hacía sentir la página congelada. Ahora la transcripción corre en segundo plano: puedes seguir usando la interfaz mientras PianoSmith procesa el audio.',
+      news103LinksTitle: 'Los enlaces musicales se descargan mejor',
+      news103LinksBody:
+        'YouTube y enlaces similares a veces fallaban tras cambios recientes del streaming. La 1.0.3 actualiza cómo se obtiene el audio para que más pistas vuelvan a descargarse. Si un enlace sigue fallando, suelta un archivo de audio o MIDI.',
+      news103DesktopTitle: 'Apps de escritorio más cuidadas al arrancar',
+      news103DesktopBody:
+        'Los paquetes de macOS, Windows y Linux llevan iconos propios. Abrir la app inicia el servidor local y abre el navegador. Windows también gana instalación MSIX. En el sitio, Descargar elige el paquete para tu sistema.',
+      news103PortTitle: 'Menos choques con otras apps en el ordenador',
+      news103PortBody:
+        'Si otro programa ya usa la dirección local habitual, PianoSmith elige automáticamente la siguiente libre. Una segunda copia reutiliza la instancia en marcha en lugar de pelear por el mismo puerto.',
+      news103SyncTitle: 'La sync de la carpeta compartida es más clara',
+      news103SyncBody:
+        'Cuando la carpeta enlazada ya no estaba disponible, la app podía seguir mostrando el nombre antiguo y fallar en Sync now. Ahora detecta la carpeta ausente para que puedas volver a enlazarla sin adivinar.',
+      news103Download: 'Descargar',
+      news103Release: 'Release en GitHub',
       licenseLine: 'Licencia MIT · © 2026 Luca Stancapiano',
       source: 'Código',
       license: 'Licencia',
@@ -245,6 +325,26 @@
       newsMidiTitle: 'MIDI-Tastatur und Warten-auf-Tasten',
       newsMidiLede:
         'Die Wiedergabe kann bei jedem Akkord pausieren, bis du diese Tasten spielst — auf einem Gerät, oder mit dem Display auf dem TV und der Tastatur auf einem anderen.',
+      news103Title: 'PianoSmith 1.0.3 ist da',
+      news103Lede:
+        'Flüssigere App während der Transkription, zuverlässigere Downloads von Musiklinks und klarere Desktop-Installationen.',
+      news103SmoothTitle: 'Die App bleibt bedienbar, während sie zuhört',
+      news103SmoothBody:
+        'Ein Stück in fallende Noten zu verwandeln ließ die Seite oft einfrieren. Die Transkription läuft jetzt im Hintergrund — du kannst die Oberfläche weiter nutzen, während PianoSmith das Audio verarbeitet.',
+      news103LinksTitle: 'Musiklinks laden zuverlässiger',
+      news103LinksBody:
+        'YouTube und ähnliche Links scheiterten manchmal nach aktuellen Streaming-Änderungen. 1.0.3 aktualisiert, wie Audio geholt wird, damit mehr Titel wieder herunterladen. Scheitert ein Link weiter, ziehe einfach eine Audio- oder MIDI-Datei herein.',
+      news103DesktopTitle: 'Desktop-Apps mit besserem Start',
+      news103DesktopBody:
+        'macOS-, Windows- und Linux-Pakete haben passende App-Icons. Beim Öffnen startet der lokale Server und der Browser. Windows erhält außerdem eine MSIX-Installation. Auf der Website wählt Download das Paket für dein System.',
+      news103PortTitle: 'Weniger Konflikte mit anderen Programmen',
+      news103PortBody:
+        'Nutzt ein anderes Programm schon die übliche lokale Adresse, wählt PianoSmith automatisch die nächste freie. Eine zweite Instanz nutzt die bereits laufende statt um denselben Port zu streiten.',
+      news103SyncTitle: 'Sync des freigegebenen Ordners ist klarer',
+      news103SyncBody:
+        'Wenn der verknüpfte Bibliotheksordner fehlte, zeigte die App oft noch den alten Namen und Sync now scheiterte. Sie erkennt den fehlenden Ordner jetzt, damit du ihn erneut verknüpfen kannst.',
+      news103Download: 'Download',
+      news103Release: 'GitHub-Release',
       licenseLine: 'MIT-Lizenz · © 2026 Luca Stancapiano',
       source: 'Quellcode',
       license: 'Lizenz',
@@ -282,6 +382,25 @@
       newsMidiTitle: 'MIDI 键盘与等待按键练习',
       newsMidiLede:
         '播放可在每个和弦处暂停，直到你按下对应键——可在同一设备上，也可把画面放在电视、键盘接在另一设备上。',
+      news103Title: 'PianoSmith 1.0.3 已发布',
+      news103Lede: '转录时更流畅、音乐链接下载更可靠，桌面安装也更清晰。',
+      news103SmoothTitle: '听歌转谱时界面仍可操作',
+      news103SmoothBody:
+        '以前把歌曲变成下落音符时，页面常会卡住。现在转录在后台运行，PianoSmith 处理音频时你仍可继续使用界面。',
+      news103LinksTitle: '音乐链接下载更稳',
+      news103LinksBody:
+        '在近期流媒体变更后，YouTube 等链接有时会失败。1.0.3 更新了获取音频的方式，让更多曲目能再次成功下载。若链接仍失败，也可直接拖入音频或 MIDI 文件。',
+      news103DesktopTitle: '桌面应用启动更完整',
+      news103DesktopBody:
+        'macOS、Windows 与 Linux 安装包带有正式图标。打开应用会启动本地服务器并打开浏览器。Windows 还增加了 MSIX 安装选项。网站上的「下载」会按你的系统选择对应安装包。',
+      news103PortTitle: '减少与其他程序的端口冲突',
+      news103PortBody:
+        '若常用本地地址已被占用，PianoSmith 会自动改用下一个空闲端口。再次启动会复用已在运行的实例，而不是抢同一个端口。',
+      news103SyncTitle: '共享文件夹同步更清晰',
+      news103SyncBody:
+        '当已关联的曲库文件夹不可用时，应用仍可能显示旧名称，随后「立即同步」失败。现在会识别文件夹缺失，方便你重新关联。',
+      news103Download: '下载',
+      news103Release: 'GitHub 发布页',
       licenseLine: 'MIT 许可证 · © 2026 Luca Stancapiano',
       source: '源码',
       license: '许可证',
@@ -319,6 +438,26 @@
       newsMidiTitle: 'MIDI キーボードとキー待ち練習',
       newsMidiLede:
         '各和音で再生を止め、正しいキーを弾くまで待てます — 同じ端末でも、画面を TV・キーボードを別端末でも。',
+      news103Title: 'PianoSmith 1.0.3 を公開しました',
+      news103Lede:
+        '書き起こし中も快適に使えるようになり、音楽リンクのダウンロードが安定し、デスクトップ版の導入も分かりやすくなりました。',
+      news103SmoothTitle: '聞き取り中もアプリが止まりにくく',
+      news103SmoothBody:
+        '曲を落ちる音符にするとき、ページが固まったように感じることがありました。書き起こしはバックグラウンドで進むため、PianoSmith が音声を処理しているあいだも画面を操作できます。',
+      news103LinksTitle: '音楽リンクの取得が安定',
+      news103LinksBody:
+        '配信の仕様変更のあと、YouTube などのリンクが失敗することがありました。1.0.3 では音声の取得方法を更新し、より多くの曲が再びダウンロードできるようにしています。リンクがまだ失敗する場合は、音声や MIDI ファイルを直接ドロップしてください。',
+      news103DesktopTitle: 'デスクトップ版の起動がより丁寧に',
+      news103DesktopBody:
+        'macOS・Windows・Linux のパッケージに正式なアイコンが付きました。アプリを開くとローカルサーバーが起動し、ブラウザも開きます。Windows には MSIX インストールも追加。サイトのダウンロードはお使いの OS 向けパッケージを選びます。',
+      news103PortTitle: '他アプリとのポート競合を軽減',
+      news103PortBody:
+        'いつものローカルアドレスが他のプログラムに使われている場合、PianoSmith は自動で次の空きを選びます。2 つ目の起動は、すでに動いているインスタンスを再利用します。',
+      news103SyncTitle: '共有フォルダ同期が分かりやすく',
+      news103SyncBody:
+        'リンクしたライブラリフォルダが使えなくなっても、古い名前が表示されたまま Sync now が失敗することがありました。フォルダ欠如を検知するようになり、迷わず再リンクできます。',
+      news103Download: 'ダウンロード',
+      news103Release: 'GitHub リリース',
       licenseLine: 'MIT ライセンス · © 2026 Luca Stancapiano',
       source: 'ソース',
       license: 'ライセンス',
