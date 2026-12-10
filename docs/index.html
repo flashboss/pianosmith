@@ -24,6 +24,7 @@
     />
     <link rel="stylesheet" href="styles.css" />
     <script src="i18n.js" defer></script>
+    <script src="download.js" defer></script>
   </head>
   <body>
     <header class="hero">
@@ -49,10 +50,27 @@
           Notes fall toward the keys, the keyboard lights up, and two hands play along — the picture you see is the video you export.
         </p>
         <div class="actions">
-          <a class="btn primary" href="https://github.com/flashboss/pianosmith#run-locally" data-i18n="getStarted">Get started</a>
+          <a
+            id="download-app-btn"
+            class="btn primary"
+            href="https://github.com/flashboss/pianosmith/releases"
+            target="_blank"
+            rel="noopener noreferrer"
+            data-i18n="downloadEllipsis"
+            >Download…</a
+          >
           <a class="btn ghost" href="news/" data-i18n="newsTitle">News</a>
           <a class="btn ghost" href="https://github.com/flashboss/pianosmith" data-i18n="github">GitHub</a>
         </div>
+        <p class="hero-releases">
+          <a
+            href="https://github.com/flashboss/pianosmith/releases"
+            target="_blank"
+            rel="noopener noreferrer"
+            data-i18n="viewAllReleases"
+            >Other packages</a
+          >
+        </p>
       </div>
     </header>
 

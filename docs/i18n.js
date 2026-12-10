@@ -8,6 +8,19 @@
       headline: 'From a track to a piano tutorial.',
       lede: 'Notes fall toward the keys, the keyboard lights up, and two hands play along — the picture you see is the video you export.',
       getStarted: 'Get started',
+      downloadEllipsis: 'Download…',
+      download: 'Download',
+      downloadFor: 'Download for {{platform}}',
+      viewAllReleases: 'Other packages',
+      osWin: 'Windows',
+      osMacArm: 'macOS (Apple Silicon)',
+      osMacIntel: 'macOS (Intel)',
+      osLinuxDeb: 'Linux (.deb)',
+      osLinuxRpm: 'Linux (.rpm)',
+      osLinux: 'Linux',
+      osAndroid: 'Android',
+      osTizen: 'Samsung TV',
+      osPlatform: 'your platform',
       github: 'GitHub',
       inputTitle: 'One input. A playable lesson.',
       inputBody:
@@ -62,6 +75,19 @@
       headline: 'Da un brano a un tutorial di pianoforte.',
       lede: 'Le note scendono verso i tasti, la tastiera si illumina e due mani suonano — l’immagine che vedi è il video che esporti.',
       getStarted: 'Inizia',
+      downloadEllipsis: 'Scarica…',
+      download: 'Scarica',
+      downloadFor: 'Scarica per {{platform}}',
+      viewAllReleases: 'Altri pacchetti',
+      osWin: 'Windows',
+      osMacArm: 'macOS (Apple Silicon)',
+      osMacIntel: 'macOS (Intel)',
+      osLinuxDeb: 'Linux (.deb)',
+      osLinuxRpm: 'Linux (.rpm)',
+      osLinux: 'Linux',
+      osAndroid: 'Android',
+      osTizen: 'TV Samsung',
+      osPlatform: 'la tua piattaforma',
       github: 'GitHub',
       inputTitle: 'Un input. Una lezione suonabile.',
       inputBody:
@@ -116,6 +142,19 @@
       headline: 'D’un morceau à un tutoriel de piano.',
       lede: 'Les notes tombent vers les touches, le clavier s’allume et deux mains jouent — l’image que vous voyez est la vidéo que vous exportez.',
       getStarted: 'Commencer',
+      downloadEllipsis: 'Télécharger…',
+      download: 'Télécharger',
+      downloadFor: 'Télécharger pour {{platform}}',
+      viewAllReleases: 'Autres paquets',
+      osWin: 'Windows',
+      osMacArm: 'macOS (Apple Silicon)',
+      osMacIntel: 'macOS (Intel)',
+      osLinuxDeb: 'Linux (.deb)',
+      osLinuxRpm: 'Linux (.rpm)',
+      osLinux: 'Linux',
+      osAndroid: 'Android',
+      osTizen: 'TV Samsung',
+      osPlatform: 'votre plateforme',
       github: 'GitHub',
       inputTitle: 'Une entrée. Une leçon jouable.',
       inputBody:
@@ -141,6 +180,19 @@
       headline: 'De una pista a un tutorial de piano.',
       lede: 'Las notas caen hacia las teclas, el teclado se ilumina y dos manos tocan — la imagen que ves es el vídeo que exportas.',
       getStarted: 'Empezar',
+      downloadEllipsis: 'Descargar…',
+      download: 'Descargar',
+      downloadFor: 'Descargar para {{platform}}',
+      viewAllReleases: 'Otros paquetes',
+      osWin: 'Windows',
+      osMacArm: 'macOS (Apple Silicon)',
+      osMacIntel: 'macOS (Intel)',
+      osLinuxDeb: 'Linux (.deb)',
+      osLinuxRpm: 'Linux (.rpm)',
+      osLinux: 'Linux',
+      osAndroid: 'Android',
+      osTizen: 'TV Samsung',
+      osPlatform: 'tu plataforma',
       github: 'GitHub',
       inputTitle: 'Una entrada. Una lección tocable.',
       inputBody:
@@ -166,6 +218,19 @@
       headline: 'Vom Track zum Klavier-Tutorial.',
       lede: 'Noten fallen auf die Tasten, die Tastatur leuchtet auf und zwei Hände spielen mit — das Bild, das du siehst, ist das Video, das du exportierst.',
       getStarted: 'Loslegen',
+      downloadEllipsis: 'Download…',
+      download: 'Download',
+      downloadFor: 'Download für {{platform}}',
+      viewAllReleases: 'Andere Pakete',
+      osWin: 'Windows',
+      osMacArm: 'macOS (Apple Silicon)',
+      osMacIntel: 'macOS (Intel)',
+      osLinuxDeb: 'Linux (.deb)',
+      osLinuxRpm: 'Linux (.rpm)',
+      osLinux: 'Linux',
+      osAndroid: 'Android',
+      osTizen: 'Samsung TV',
+      osPlatform: 'deine Plattform',
       github: 'GitHub',
       inputTitle: 'Ein Input. Eine spielbare Lektion.',
       inputBody:
@@ -190,6 +255,19 @@
       headline: '从一首曲到钢琴教程。',
       lede: '音符落向琴键，键盘亮起，双手同步演奏——你看到的画面就是导出的视频。',
       getStarted: '开始使用',
+      downloadEllipsis: '下载…',
+      download: '下载',
+      downloadFor: '下载 {{platform}} 版',
+      viewAllReleases: '其他安装包',
+      osWin: 'Windows',
+      osMacArm: 'macOS（Apple Silicon）',
+      osMacIntel: 'macOS（Intel）',
+      osLinuxDeb: 'Linux（.deb）',
+      osLinuxRpm: 'Linux（.rpm）',
+      osLinux: 'Linux',
+      osAndroid: 'Android',
+      osTizen: '三星电视',
+      osPlatform: '你的平台',
       github: 'GitHub',
       inputTitle: '一种输入。一节可弹的课。',
       inputBody:
@@ -214,6 +292,19 @@
       headline: '1曲からピアノチュートリアルへ。',
       lede: '音符が鍵盤へ落ち、鍵盤が光り、両手が合わせて演奏します — 見えている画面がそのまま書き出す動画です。',
       getStarted: 'はじめる',
+      downloadEllipsis: 'ダウンロード…',
+      download: 'ダウンロード',
+      downloadFor: '{{platform}} 向けダウンロード',
+      viewAllReleases: 'その他のパッケージ',
+      osWin: 'Windows',
+      osMacArm: 'macOS（Apple Silicon）',
+      osMacIntel: 'macOS（Intel）',
+      osLinuxDeb: 'Linux（.deb）',
+      osLinuxRpm: 'Linux（.rpm）',
+      osLinux: 'Linux',
+      osAndroid: 'Android',
+      osTizen: 'Samsung TV',
+      osPlatform: 'お使いの環境',
       github: 'GitHub',
       inputTitle: 'ひとつの入力。弾けるレッスン。',
       inputBody:
@@ -260,10 +351,24 @@
     return 'en'
   }
 
-  function apply() {
+  function currentTable() {
     const locale = detectLocale()
-    const table = TABLES[locale] || TABLES.en
-    const en = TABLES.en
+    return { locale, table: TABLES[locale] || TABLES.en, en: TABLES.en }
+  }
+
+  function t(key, vars) {
+    const { table, en } = currentTable()
+    let text = table[key] || en[key] || key
+    if (vars && typeof vars === 'object') {
+      text = String(text).replace(/\{\{(\w+)\}\}/g, (_, name) =>
+        vars[name] != null ? String(vars[name]) : '',
+      )
+    }
+    return text
+  }
+
+  function apply() {
+    const { locale, table, en } = currentTable()
     document.documentElement.lang = locale === 'zh' ? 'zh-Hans' : locale
 
     document.querySelectorAll('[data-i18n]').forEach((node) => {
@@ -283,6 +388,8 @@
       document.title = `${table[titleKey] || en[titleKey]} — PianoSmith`
     }
   }
+
+  window.PS_HOME_I18N = { t, apply, detectLocale }
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', apply)
