@@ -8,7 +8,11 @@ import { fileURLToPath } from 'node:url'
 import { handleLibraryBridge } from './library-bridge.mjs'
 import { handleMidiBridge } from './midi-bridge.mjs'
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const moduleRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+/** Packaged desktop builds set PIANOSMITH_ROOT; otherwise the repo / snapshot root. */
+const root = process.env.PIANOSMITH_ROOT
+  ? path.resolve(process.env.PIANOSMITH_ROOT)
+  : moduleRoot
 const prod = process.env.NODE_ENV === 'production'
 const port = Number(process.env.PORT || 5173)
 const ID = /^[a-zA-Z0-9_-]{11}$/

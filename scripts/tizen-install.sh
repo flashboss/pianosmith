@@ -10,10 +10,15 @@ SERIAL="${TV_IP}:26101"
 TIZEN_STUDIO="${TIZEN_STUDIO:-$HOME/tizen-studio}"
 export PATH="$TIZEN_STUDIO/tools/ide/bin:$TIZEN_STUDIO/tools:$PATH"
 
-npm run build
 cd tizen-app
-tizen package -t wgt -- .
-WGT=$(ls -1 *.wgt | head -n 1)
+WGT=$(ls -1 PianoSmith.wgt 2>/dev/null || ls -1 *.wgt 2>/dev/null | head -n 1 || true)
+if [ -z "$WGT" ]; then
+  cd ..
+  npm run build
+  cd tizen-app
+  tizen package -t wgt -- .
+  WGT=$(ls -1 *.wgt | head -n 1)
+fi
 
 connect_tv() {
   if sdb connect "$SERIAL" 2>&1 | grep -qE 'server listener|cannot bind|failed to connect'; then

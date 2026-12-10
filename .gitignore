@@ -1,5 +1,6 @@
 node_modules
 dist
+build
 tizen-app
 .env
 .env.local
@@ -17,3 +18,8 @@ android/build
 android/local.properties
 capacitor.config.ts.bak
 .tmp-hand*.png
+
+# Android TWA / Bubblewrap (generated project + signing secrets)
+android-twa/**
+!android-twa/README.md
+!android-twa/twa-manifest.json

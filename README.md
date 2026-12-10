@@ -26,26 +26,34 @@ npm start
 
 Phones and TVs on the same LAN should set **Server** in the app to `http://<your-computer-lan-ip>:5173` while this process is running. There is no hosted cloud download server anymore — YouTube and other link downloads always go through your local machine.
 
-## GitHub release
+## GitHub release (installable packages)
+
+`npm run release` bumps the version (via [release-it](https://github.com/release-it/release-it)), builds installers, tags, and uploads them to a GitHub Release — same flow as MyHomeGames Server:
+
+| Package | Platform |
+| --- | --- |
+| `PianoSmith-*-mac-arm64.pkg` | macOS Apple Silicon |
+| `PianoSmith-*-mac-x64.pkg` | macOS Intel |
+| `pianosmith_*_amd64.deb` | Debian / Ubuntu |
+| `pianosmith-*-1.x86_64.rpm` | Fedora / RHEL |
+| `PianoSmith-*-win-x64.zip` | Windows x64 |
+| `PianoSmith-*.wgt` | Samsung Tizen TV |
+| `PianoSmith-*.aab` | Android Play Store (TWA) |
 
 ```bash
-npm run release           # patch bump, tag, push, gh release
-npm run release -- minor
-npm run release -- major
-npm run release -- 1.2.0
-npm run release -- --dry-run
+# Put a GitHub token with repo scope in .env:
+# GITHUB_TOKEN=ghp_...
+
+npm run release                 # patch bump + packages + GitHub release
+npm run release -- --increment=minor
+npm run release -- --increment=major
+npm run build:desktop           # desktop packages only (into build/)
+npm run tizen:package           # .wgt into build/
+npm run android:aab             # .aab into build/ (needs JDK 17)
+npm run tizen:deploy -- --tv=192.168.0.165
 ```
 
-Requires a clean git tree, `gh` authenticated, and push access to `origin`.
-
-## Optional Docker (self-host)
-
-The root **`Dockerfile`** installs ffmpeg/yt-dlp, builds the app, and serves UI + `/api/link`. Useful on a home NAS or always-on PC — not required for normal local development.
-
-```bash
-docker build -t pianosmith .
-docker run --rm -p 8080:8080 -e PORT=8080 pianosmith
-```
+Requires a clean git tree, macOS for `.pkg` builds, and `rpmbuild` for `.rpm` (`brew install rpm`). Desktop packages need **yt-dlp** and **ffmpeg** on the user’s PATH for shared links. AAB uses Bubblewrap like MyHomeGames Web (`android-twa/`).
 
 ## Samsung Tizen TV
 
