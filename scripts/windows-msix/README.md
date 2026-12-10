@@ -20,9 +20,16 @@ On macOS and Linux this writes a signed `build/PianoSmith-<version>-win-x64.msix
 
 `npm run build:desktop` and `npm run release` also build the MSIX when the Windows exe is available.
 
-Install on Windows (sideload or Developer Mode enabled):
+Install or upgrade on Windows (sideload or Developer Mode enabled). Prefer the helper so a running instance is closed and the new build relaunches:
+
+```powershell
+# From the folder that contains the .msix, .cer, and install-update.ps1
+powershell -ExecutionPolicy Bypass -File .\install-update.ps1
+```
+
+Manual equivalent:
 
 ```powershell
 Import-Certificate -FilePath PianoSmith-<version>.cer -CertStoreLocation Cert:\CurrentUser\TrustedPeople
-Add-AppxPackage -Path PianoSmith-<version>-win-x64.msix
+Add-AppxPackage -Path PianoSmith-<version>-win-x64.msix -ForceApplicationShutdown
 ```

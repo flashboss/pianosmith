@@ -71,6 +71,10 @@ On Windows, a tray icon stays available (Open in Browser, Start with Windows,
 About, Quit). On Linux, the app menu includes “Open in Browser” and session
 autostart; on macOS use the dock / menu bar menus.
 
+After replacing Windows zip files while PianoSmith is running, use
+relaunch-after-replace.ps1 to quit the old process and start the new exe.
+MSIX upgrades: run install-update.ps1 (ForceApplicationShutdown + relaunch).
+
 Use the LAN address printed in the terminal for TV/phone.
 
 Requires yt-dlp and ffmpeg on PATH for YouTube / music links.
@@ -689,6 +693,27 @@ ${focusJxa}
         listeningPort = port
     }
 
+    /// Activate the default browser so Mission Control can leave PianoSmith's Space.
+    private func activateDefaultBrowser() {
+        let name = defaultBrowserAppName()
+        for app in NSWorkspace.shared.runningApplications {
+            let matchName = browserName(forBundleId: app.bundleIdentifier) ?? app.localizedName
+            if let name, matchName == name {
+                app.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+                return
+            }
+            if name == nil, let matchName, browserBundleNames.values.contains(matchName) {
+                app.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+                return
+            }
+        }
+        guard let probe = URL(string: "https://example.com"),
+              let appURL = NSWorkspace.shared.urlForApplication(toOpen: probe) else { return }
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = true
+        NSWorkspace.shared.openApplication(at: appURL, configuration: config)
+    }
+
     /// Focus a tab for the live PianoSmith port. Optionally open a new tab/window.
     func openBrowser(port: Int? = nil, allowCreate: Bool = true) {
         openBrowserGeneration += 1
@@ -725,6 +750,9 @@ ${focusJxa}
                 guard generation == self.openBrowserGeneration else { return }
                 if let focusedPort {
                     self.listeningPort = focusedPort
+                    // JXA already selected the tab; activating the browser helps macOS
+                    // switch away from PianoSmith's current Space/desktop.
+                    self.activateDefaultBrowser()
                     return
                 }
                 guard allowCreate else { return }
@@ -1181,7 +1209,11 @@ function createMacPkg(appPath, arch) {
   if (fs.existsSync(scriptsDir)) fs.rmSync(scriptsDir, { recursive: true, force: true })
   fs.mkdirSync(scriptsDir, { recursive: true })
   const postinstall = `#!/bin/bash
+# Runs as root during .pkg install. Fix permissions, quit any running instance,
+# then relaunch the freshly installed app for the console user.
 APP_PATH="/Applications/${APP_BUNDLE}"
+BUNDLE_ID="${BUNDLE_ID}"
+
 if [ -d "$APP_PATH" ]; then
   find "$APP_PATH" -type d -exec chmod 755 {} \\;
   find "$APP_PATH" -type f ! -name "${APP_NAME}" ! -name "${APP_NAME}_original" ! -name $'Icon\\r' -exec chmod 644 {} \\;
@@ -1196,6 +1228,53 @@ if [ -d "$APP_PATH" ]; then
   "$LSREGISTER" -f "$APP_PATH" >/dev/null 2>&1 || true
   touch "$APP_PATH" "$APP_PATH/Contents/Info.plist" "$APP_PATH/Contents/Resources/AppIcon.icns" 2>/dev/null || true
 fi
+
+CONSOLE_USER="$(stat -f '%Su' /dev/console 2>/dev/null || true)"
+CONSOLE_UID="$(id -u "$CONSOLE_USER" 2>/dev/null || true)"
+
+was_running=0
+if pgrep -x "${APP_NAME}" >/dev/null 2>&1 \\
+  || pgrep -f "/Applications/${APP_BUNDLE}/Contents/MacOS/${APP_NAME}" >/dev/null 2>&1 \\
+  || pgrep -f "${APP_NAME}_original" >/dev/null 2>&1; then
+  was_running=1
+fi
+
+quit_app() {
+  if [ -n "$CONSOLE_USER" ] && [ "$CONSOLE_USER" != "root" ]; then
+    sudo -u "$CONSOLE_USER" osascript -e 'tell application id "${BUNDLE_ID}" to quit' >/dev/null 2>&1 || true
+    sudo -u "$CONSOLE_USER" osascript -e 'tell application "${APP_NAME}" to quit' >/dev/null 2>&1 || true
+  else
+    osascript -e 'tell application id "${BUNDLE_ID}" to quit' >/dev/null 2>&1 || true
+    osascript -e 'tell application "${APP_NAME}" to quit' >/dev/null 2>&1 || true
+  fi
+}
+
+# Always stop the old process so the upgrade cannot keep serving a stale binary.
+quit_app
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+  pgrep -x "${APP_NAME}" >/dev/null 2>&1 || pgrep -f "${APP_NAME}_original" >/dev/null 2>&1 || break
+  sleep 0.25
+done
+pkill -x "${APP_NAME}" >/dev/null 2>&1 || true
+pkill -f "/Applications/${APP_BUNDLE}/Contents/MacOS/" >/dev/null 2>&1 || true
+pkill -f "${APP_NAME}_original" >/dev/null 2>&1 || true
+sleep 0.4
+killall -9 "${APP_NAME}" >/dev/null 2>&1 || true
+killall -9 "${APP_NAME}_original" >/dev/null 2>&1 || true
+sleep 0.3
+
+# If PianoSmith was running before the upgrade, reopen the new binary for the
+# console user so they land on the freshly installed build immediately.
+if [ "$was_running" -eq 1 ] && [ -d "$APP_PATH" ] && [ -n "$CONSOLE_USER" ] && [ "$CONSOLE_USER" != "root" ]; then
+  if [ -n "$CONSOLE_UID" ]; then
+    launchctl asuser "$CONSOLE_UID" /usr/bin/open -n -a "$APP_PATH" >/dev/null 2>&1 \\
+      || sudo -u "$CONSOLE_USER" /usr/bin/open -n -a "$APP_PATH" >/dev/null 2>&1 \\
+      || true
+  else
+    sudo -u "$CONSOLE_USER" /usr/bin/open -n -a "$APP_PATH" >/dev/null 2>&1 || true
+  fi
+fi
+
 exit 0
 `
   const postinstallPath = path.join(scriptsDir, 'postinstall')
@@ -1432,6 +1511,10 @@ NODE_ENV=production
   )
   writeReadme(stage)
   copyWindowsTrayAssets(stage)
+  const relaunchPs1 = path.join(__dirname, 'windows', 'relaunch-after-replace.ps1')
+  if (fs.existsSync(relaunchPs1)) {
+    fs.copyFileSync(relaunchPs1, path.join(stage, 'relaunch-after-replace.ps1'))
+  }
   console.log('✅ Windows tray script + icon shipped')
   const zipName = `${APP_NAME}-${version}-win-x64.zip`
   const zipPath = path.join(BUILD_DIR, zipName)
@@ -1787,19 +1870,13 @@ fi
           tempDir: path.join(BUILD_DIR, 'rpm-work'),
           verbose: false,
           files: rpmFiles,
-          postInstallScript: [
-            'if command -v systemctl >/dev/null 2>&1; then',
-            '  systemctl daemon-reload >/dev/null 2>&1 || true',
-            '  systemctl enable pianosmith.service >/dev/null 2>&1 || true',
-            '  systemctl start pianosmith.service >/dev/null 2>&1 || true',
-            'fi',
-            'if command -v update-desktop-database >/dev/null 2>&1; then',
-            '  update-desktop-database -q /usr/share/applications >/dev/null 2>&1 || true',
-            'fi',
-            'if command -v gtk-update-icon-cache >/dev/null 2>&1; then',
-            '  gtk-update-icon-cache -f -t /usr/share/icons/hicolor >/dev/null 2>&1 || true',
-            'fi',
-          ],
+          // Keep in sync with scripts/linux/postinst.sh (deb + rpm).
+          postInstallScript: fs
+            .readFileSync(path.join(linuxScriptsDir, 'postinst.sh'), 'utf8')
+            .replace(/^#!.*\n/, '')
+            .replace(/^set -e\n/m, '')
+            .replace(/\nexit 0\s*$/m, '')
+            .split('\n'),
           preUninstallScript: [
             'if command -v systemctl >/dev/null 2>&1; then',
             '  systemctl stop pianosmith.service >/dev/null 2>&1 || true',

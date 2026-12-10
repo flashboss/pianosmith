@@ -473,13 +473,22 @@ function buildWindowsMsix(options = {}) {
     packSignedMsix(LAYOUT_DIR, outFile, cerOut)
   }
 
+  const installUpdatePs1 = path.join(__dirname, 'install-update.ps1')
+  if (fs.existsSync(installUpdatePs1)) {
+    const destPs1 = path.join(BUILD_DIR, 'install-update.ps1')
+    fs.copyFileSync(installUpdatePs1, destPs1)
+    console.log(`✅ ${path.basename(destPs1)} (quit + install MSIX + relaunch)`)
+  }
+
   console.log(`✅ Windows MSIX: ${path.basename(outFile)} (Identity ${identityVersion})`)
   console.log(`   Public cert: ${cerOut}`)
-  console.log('   On Windows, enable sideload (or Developer Mode), then:')
+  console.log('   On Windows, enable sideload (or Developer Mode), then either:')
+  console.log(`   powershell -ExecutionPolicy Bypass -File install-update.ps1`)
+  console.log('   or:')
   console.log(
     `   Import-Certificate -FilePath ${path.basename(cerOut)} -CertStoreLocation Cert:\\CurrentUser\\TrustedPeople`,
   )
-  console.log(`   Add-AppxPackage -Path ${path.basename(outFile)}`)
+  console.log(`   Add-AppxPackage -Path ${path.basename(outFile)} -ForceApplicationShutdown`)
   return outFile
 }
 
