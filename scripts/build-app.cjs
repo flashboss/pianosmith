@@ -597,24 +597,46 @@ ${focusJxa}
         return out.contains("found")
     }
 
-    func openBrowser(port: Int? = nil) {
-        let p = port ?? listeningPort ?? preferredPort
-        let targets = [
-            "http://127.0.0.1:\\(p)/",
-            "http://localhost:\\(p)/",
-        ]
-        for target in targets {
-            if focusExistingBrowser(at: target) { return }
+    /// Resolve the live PianoSmith port (probe beats a stale listeningPort).
+    private func resolveLivePort() -> Int? {
+        if let live = findPianoSmithPort(from: preferredPort) {
+            listeningPort = live
+            return live
         }
-        if let url = URL(string: targets[0]) {
+        return listeningPort
+    }
+
+    /// Focus a tab for the live PianoSmith port. Optionally open a new window.
+    func openBrowser(port: Int? = nil, allowCreate: Bool = true) {
+        var ports: [Int] = []
+        if let live = findPianoSmithPort(from: preferredPort) { ports.append(live) }
+        if let port, !ports.contains(port) { ports.append(port) }
+        if let listening = listeningPort, !ports.contains(listening) { ports.append(listening) }
+        if ports.isEmpty { ports.append(preferredPort) }
+
+        for p in ports {
+            let targets = [
+                "http://127.0.0.1:\\(p)/",
+                "http://localhost:\\(p)/",
+            ]
+            for target in targets {
+                if focusExistingBrowser(at: target) {
+                    listeningPort = p
+                    return
+                }
+            }
+        }
+        guard allowCreate else { return }
+        let p = ports[0]
+        if let url = URL(string: "http://127.0.0.1:\\(p)/") {
             NSWorkspace.shared.open(url)
+            listeningPort = p
         }
     }
 
     @objc func openInBrowser(_ sender: Any?) {
-        if let port = listeningPort ?? findPianoSmithPort(from: preferredPort) {
-            listeningPort = port
-            openBrowser(port: port)
+        if let port = resolveLivePort() {
+            openBrowser(port: port, allowCreate: true)
         } else {
             showAlert(MenuStrings.current.serverNotReady)
         }
@@ -707,7 +729,10 @@ ${focusJxa}
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        openInBrowser(nil)
+        // Dock click: reuse an existing tab — never open another browser window.
+        if let port = resolveLivePort() {
+            openBrowser(port: port, allowCreate: false)
+        }
         return true
     }
 

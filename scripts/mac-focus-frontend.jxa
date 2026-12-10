@@ -1,50 +1,64 @@
 /**
  * JXA: focus an existing browser tab for the PianoSmith local UI.
- * Usage: osascript -l JavaScript scripts/mac-focus-frontend.jxa "http://127.0.0.1:5173/"
+ * Usage:
+ *   osascript -l JavaScript scripts/mac-focus-frontend.jxa "http://127.0.0.1:5173/"
+ *   osascript -l JavaScript scripts/mac-focus-frontend.jxa "scan:5173"
  * Prints "found" or "missing".
  */
 function run(argv) {
-  var target = argv[0]
+  var arg = String(argv[0] || '').trim()
   var browsers = [
     { name: 'Google Chrome', kind: 'chromium' },
+    { name: 'Google Chrome Canary', kind: 'chromium' },
+    { name: 'Chromium', kind: 'chromium' },
     { name: 'Microsoft Edge', kind: 'chromium' },
     { name: 'Brave Browser', kind: 'chromium' },
     { name: 'Arc', kind: 'chromium' },
     { name: 'Comet', kind: 'chromium' },
+    { name: 'Dia', kind: 'chromium' },
     { name: 'Vivaldi', kind: 'chromium' },
-    { name: 'Chromium', kind: 'chromium' },
     { name: 'Opera', kind: 'chromium' },
+    { name: 'Opera GX', kind: 'chromium' },
     { name: 'Orion', kind: 'chromium' },
+    { name: 'Firefox', kind: 'firefox' },
+    { name: 'Firefox Developer Edition', kind: 'firefox' },
     { name: 'Safari', kind: 'safari' },
   ]
 
-  function splitHttpUrl(value) {
-    var match = /^(https?):\/\/([^/?#]+)([^?#]*)/i.exec(String(value || '').trim())
-    if (!match) return null
-    var pathname = match[3] || '/'
-    if (pathname.charAt(0) !== '/') pathname = '/' + pathname
-    return {
-      protocol: match[1].toLowerCase() + ':',
-      host: match[2].toLowerCase(),
-      pathname: pathname,
+  var needles = []
+  var scan = /^scan:(\d+)$/i.exec(arg)
+  if (scan) {
+    var base = parseInt(scan[1], 10)
+    for (var i = 0; i < 30; i++) {
+      var port = String(base + i)
+      needles.push('127.0.0.1:' + port)
+      needles.push('localhost:' + port)
+      needles.push('[::1]:' + port)
+    }
+  } else {
+    var urlMatch = /^(https?):\/\/([^/?#:]+)(?::(\d+))?/i.exec(arg)
+    if (urlMatch) {
+      var host = urlMatch[2].toLowerCase()
+      var port = urlMatch[3] || ''
+      var hosts = [host]
+      if (host === '127.0.0.1' || host === 'localhost' || host === '[::1]') {
+        hosts = ['127.0.0.1', 'localhost', '[::1]']
+      }
+      for (var h = 0; h < hosts.length; h++) {
+        needles.push(port ? hosts[h] + ':' + port : hosts[h])
+      }
+    } else if (arg) {
+      needles.push(arg)
     }
   }
 
-  function hostKey(host) {
-    var m = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.exec(String(host || ''))
-    if (m) return 'loopback' + (m[2] || '')
-    return String(host || '').toLowerCase()
-  }
-
   function matches(openUrl) {
-    var open = splitHttpUrl(openUrl)
-    var want = splitHttpUrl(target)
-    if (!open || !want) return false
-    if (open.protocol !== want.protocol) return false
-    if (hostKey(open.host) !== hostKey(want.host)) return false
-    var base = want.pathname.charAt(want.pathname.length - 1) === '/' ? want.pathname : want.pathname + '/'
-    var path = open.pathname.charAt(open.pathname.length - 1) === '/' ? open.pathname : open.pathname + '/'
-    return path === base || path.indexOf(base) === 0
+    var u = String(openUrl || '').toLowerCase()
+    if (!u) return false
+    for (var n = 0; n < needles.length; n++) {
+      if (u.indexOf(String(needles[n]).toLowerCase()) >= 0) return true
+    }
+    return false
   }
 
   var running = []
@@ -57,9 +71,16 @@ function run(argv) {
     return 'missing'
   }
 
+  function isRunning(appName) {
+    for (var r = 0; r < running.length; r++) {
+      if (running[r] === appName) return true
+    }
+    return false
+  }
+
   for (var i = 0; i < browsers.length; i++) {
     var spec = browsers[i]
-    if (running.indexOf(spec.name) < 0) continue
+    if (!isRunning(spec.name)) continue
     try {
       var app = Application(spec.name)
       var windows = [].slice.call(app.windows())
@@ -81,7 +102,11 @@ function run(argv) {
           if (!matches(tabUrl)) continue
           try {
             if (spec.kind === 'safari') win.currentTab = tabs[t]
-            else win.activeTabIndex = t + 1
+            else if (spec.kind === 'firefox') {
+              // Firefox JXA support is limited; activating the window is best-effort.
+            } else {
+              win.activeTabIndex = t + 1
+            }
           } catch (error) {}
           try {
             win.index = 1
