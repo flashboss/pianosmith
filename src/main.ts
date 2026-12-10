@@ -988,9 +988,11 @@ function renderSyncStatus(status: SyncStatus = getSyncStatus()) {
     if (librarySyncAutoLabel) librarySyncAutoLabel.hidden = !status.canLinkFolder
     librarySyncAuto.checked = status.auto
     librarySyncAuto.disabled = !live || librarySyncBusy
-    librarySyncFolder.textContent = status.folderName
+    librarySyncFolder.textContent = status.linked
       ? t('syncFolderLinked', { name: status.folderName || t('syncFolder') })
-      : t('syncFolderNone')
+      : status.folderName
+        ? t('syncFolderRelink', { name: status.folderName })
+        : t('syncFolderNone')
     librarySyncLast.textContent = status.lastAt
       ? t('syncLast', { when: formatSyncWhen(status.lastAt) })
       : ''

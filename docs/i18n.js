@@ -49,7 +49,7 @@
       midiDocBridgeIntro:
         'Samsung Tizen cannot read a USB MIDI keyboard plugged into the TV. Put the tutorial on the TV (or any display) and send keys from a phone, tablet, or PC that supports Web MIDI.',
       midiDocBridgeServer:
-        'Both devices must use the same Server — http://<lan-host>:5173 while the PianoSmith server is running on your computer. The server relays notes between them.',
+        'Both devices must use the same Server — http://<lan-host>:<port> (see the terminal when the server starts; usually 5173) while PianoSmith is running on your computer. The server relays notes between them.',
       midiDocBridge1:
         'On the display: home → TV, devices, and server → set Server if needed → Display: create code. Keep the four-character code.',
       midiDocBridge2:
@@ -62,7 +62,7 @@
       midiDocTech1: 'Relay API: POST /api/midi/:code for note on/off; GET /api/midi/:code/stream (SSE) on the display.',
       midiDocTech2: 'POST /api/midi/room creates a short-lived room code on the app server.',
       midiDocTech3:
-        'Packaged Tizen defaults Server to http://127.0.0.1:5173 when the widget has no usable page origin — set it to your computer’s LAN address on the TV.',
+        'Packaged Tizen defaults Server to http://127.0.0.1:5173 when the widget has no usable page origin — set it to your computer’s LAN address and port on the TV.',
       midiDocReadme: 'README',
       licenseLine: 'MIT License · © 2026 Luca Stancapiano',
       source: 'Source',
@@ -116,7 +116,7 @@
       midiDocBridgeIntro:
         'Samsung Tizen non legge una tastiera MIDI USB collegata alla TV. Metti il tutorial sulla TV (o su un altro schermo) e invia i tasti da telefono, tablet o PC con Web MIDI.',
       midiDocBridgeServer:
-        'Entrambi i dispositivi devono usare lo stesso Server — http://<host-lan>:5173 mentre il server PianoSmith è in esecuzione sul computer. Il server inoltra le note.',
+        'Entrambi i dispositivi devono usare lo stesso Server — http://<host-lan>:<porta> (vedi il terminale all’avvio; di solito 5173) mentre PianoSmith è in esecuzione sul computer. Il server inoltra le note.',
       midiDocBridge1:
         'Sul display: home → TV, dispositivi e server → imposta Server se serve → Schermo: crea codice. Annota il codice di quattro caratteri.',
       midiDocBridge2:
@@ -129,7 +129,7 @@
       midiDocTech1: 'API di relay: POST /api/midi/:code per note on/off; GET /api/midi/:code/stream (SSE) sul display.',
       midiDocTech2: 'POST /api/midi/room crea un codice stanza temporaneo sul server dell’app.',
       midiDocTech3:
-        'Il widget Tizen usa di default http://127.0.0.1:5173 quando non ha un origin di pagina utilizzabile — sulla TV imposta l’indirizzo LAN del computer.',
+        'Il widget Tizen usa di default http://127.0.0.1:5173 quando non ha un origin di pagina utilizzabile — sulla TV imposta indirizzo LAN e porta del computer.',
       midiDocReadme: 'README',
       licenseLine: 'Licenza MIT · © 2026 Luca Stancapiano',
       source: 'Sorgente',

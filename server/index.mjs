@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process'
 import { existsSync, createReadStream, statSync } from 'node:fs'
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
 import http from 'node:http'
+import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -14,8 +15,12 @@ const root = process.env.PIANOSMITH_ROOT
   ? path.resolve(process.env.PIANOSMITH_ROOT)
   : moduleRoot
 const prod = process.env.NODE_ENV === 'production'
-const port = Number(process.env.PORT || 5173)
+/** Preferred listen port; if busy by something else we walk upward. */
+const PREFERRED_PORT = Number(process.env.PORT || 5173)
+const PORT_TRIES = 30
 const ID = /^[a-zA-Z0-9_-]{11}$/
+/** Filled after listen — used in logs and /api/health. */
+let listeningPort = PREFERRED_PORT
 
 const AUDIO_TYPES = {
   '.mp3': 'audio/mpeg',
@@ -207,6 +212,7 @@ async function listYouTubeSearch(query, limit = 8) {
   const { stdout } = await run(
     'yt-dlp',
     [
+      '--no-update',
       '--flat-playlist',
       '--no-warnings',
       '--print',
@@ -314,10 +320,21 @@ function youtubeProxyArgs() {
   return proxy ? ['--proxy', proxy] : []
 }
 
+/** Optional override, e.g. YTDLP_PLAYER_CLIENT=tv,web_embedded — empty = yt-dlp defaults. */
+function youtubeExtractorArgs() {
+  const clients = (process.env.YTDLP_PLAYER_CLIENT || '').trim()
+  // Do not force android/ios/web: YouTube often serves those as SABR-only (no plain URLs),
+  // which yields "Requested format is not available" / images-only. Defaults (tv_samsung, …)
+  // still return HTTPS audio for most videos. See yt-dlp#12482.
+  if (!clients) return []
+  return ['--extractor-args', `youtube:player_client=${clients}`]
+}
+
 async function downloadYouTube(url, titleOverride) {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'pianosmith-'))
   try {
     const args = [
+      '--no-update',
       '--playlist-items',
       '1',
       '--no-simulate',
@@ -327,8 +344,7 @@ async function downloadYouTube(url, titleOverride) {
       'duration < 600',
       '--js-runtimes',
       'node',
-      '--extractor-args',
-      'youtube:player_client=android,ios,web',
+      ...youtubeExtractorArgs(),
       '-f',
       'bestaudio/best',
       '-x',
@@ -378,6 +394,9 @@ function friendly(error) {
   if (/sign in to confirm|not a bot|cookies? are (?:required|needed)|http error 403/i.test(text)) {
     return 'YouTube ha bloccato il download. Avvia PianoSmith in locale (`npm run dev`) e riprova, oppure usa un file audio.'
   }
+  if (/sabr|requested format is not available|only images are available/i.test(text)) {
+    return 'YouTube non espone un audio scaricabile per questo video (streaming SABR). Aggiorna yt-dlp (`yt-dlp -U`) e riprova, oppure usa un file audio.'
+  }
   if (/private|unavailable|confirm your age|sign in/i.test(text)) return 'Video non disponibile'
   if (text === 'Download scaduto') return 'Download scaduto. Riprova.'
   if (/unsupported url|no suitable extractor|unable to extract|not a valid url/i.test(text)) {
@@ -387,8 +406,20 @@ function friendly(error) {
     return text
   }
   // Surface a short yt-dlp hint without dumping full stderr to clients.
-  const line = text.split('\n').map((part) => part.trim()).find(Boolean) || ''
-  if (line.length > 12 && line.length < 220 && !/node:|at |\/app\//i.test(line)) return line
+  // Skip the "yt-dlp older than 90 days" WARNING (not about YouTube cookies).
+  const usable =
+    text
+      .split('\n')
+      .map((part) => part.trim().replace(/^WARNING:\s*/i, ''))
+      .find(
+        (part) =>
+          part &&
+          !/^DEBUG:/i.test(part) &&
+          !/older than 90 days|yt-dlp version .* older|add --no-update|A new release of yt-dlp/i.test(
+            part,
+          ),
+      ) || ''
+  if (usable.length > 12 && usable.length < 220 && !/node:|at |\/app\//i.test(usable)) return usable
   return 'Non sono riuscito a scaricare l’audio'
 }
 
@@ -566,6 +597,8 @@ const server = http.createServer(async (req, res) => {
       const ytdlp = await ytdlpAvailable()
       sendJson(res, 200, {
         ok: true,
+        app: 'pianosmith',
+        port: listeningPort,
         ytdlp,
         proxy: Boolean((process.env.YTDLP_PROXY || process.env.HTTPS_PROXY || process.env.HTTP_PROXY || '').trim()),
       })
@@ -651,11 +684,110 @@ if (!prod) {
   })
 }
 
-server.listen(port, '0.0.0.0', () => {
-  console.log(`PianoSmith  http://localhost:${port}`)
-  for (const entries of Object.values(os.networkInterfaces())) {
-    for (const entry of entries || []) {
-      if (entry.family === 'IPv4' && !entry.internal) console.log(`             http://${entry.address}:${port}`)
+/** TCP connect probe — macOS often lets IPv4 and IPv6 both bind the same port number. */
+function canConnect(host, port, timeoutMs = 350) {
+  return new Promise((resolve) => {
+    const socket = net.connect({ host, port }, () => {
+      socket.destroy()
+      resolve(true)
+    })
+    const done = (ok) => {
+      socket.removeAllListeners()
+      socket.destroy()
+      resolve(ok)
+    }
+    socket.on('error', () => done(false))
+    socket.setTimeout(timeoutMs, () => done(false))
+  })
+}
+
+/** True if anything already accepts connections on localhost IPv4 or IPv6. */
+async function isPortTaken(port) {
+  const hits = await Promise.all([canConnect('127.0.0.1', port), canConnect('::1', port)])
+  return hits.some(Boolean)
+}
+
+async function isPianoSmithOnPort(port) {
+  // Probe both stacks: Vite and other tools often bind only ::1 on macOS.
+  const candidates = [
+    `http://127.0.0.1:${port}/api/health`,
+    `http://[::1]:${port}/api/health`,
+  ]
+  for (const url of candidates) {
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(800) })
+      if (!res.ok) continue
+      const body = await res.json()
+      if (body && body.app === 'pianosmith' && body.ok === true) return true
+    } catch {
+      /* try next */
     }
   }
-})
+  return false
+}
+
+function listenOn(port, options) {
+  return new Promise((resolve, reject) => {
+    const onError = (error) => {
+      server.off('listening', onListening)
+      reject(error)
+    }
+    const onListening = () => {
+      server.off('error', onError)
+      resolve(port)
+    }
+    server.once('error', onError)
+    server.once('listening', onListening)
+    server.listen({ port, ...options })
+  })
+}
+
+async function listenOnce(port) {
+  try {
+    // Dual-stack when available so we don't leave ::1 free for another app on the same port.
+    return await listenOn(port, { host: '::', ipv6Only: false })
+  } catch (error) {
+    if (error?.code !== 'EAFNOSUPPORT' && error?.code !== 'EINVAL' && error?.code !== 'EADDRNOTAVAIL') {
+      throw error
+    }
+    return listenOn(port, { host: '0.0.0.0' })
+  }
+}
+
+async function startListening() {
+  const preferred = Number.isFinite(PREFERRED_PORT) && PREFERRED_PORT > 0 ? PREFERRED_PORT : 5173
+  for (let i = 0; i < PORT_TRIES; i++) {
+    const candidate = preferred + i
+    // Pre-check: without this, Node can bind 0.0.0.0:5173 while another app already has ::1:5173.
+    if (await isPortTaken(candidate)) {
+      if (await isPianoSmithOnPort(candidate)) {
+        console.log(`PianoSmith already running  http://localhost:${candidate}`)
+        process.exit(0)
+      }
+      console.warn(`Port ${candidate} busy; trying ${candidate + 1}…`)
+      continue
+    }
+    try {
+      await listenOnce(candidate)
+      return candidate
+    } catch (error) {
+      if (error?.code !== 'EADDRINUSE' && error?.code !== 'EACCES') throw error
+      if (await isPianoSmithOnPort(candidate)) {
+        console.log(`PianoSmith already running  http://localhost:${candidate}`)
+        process.exit(0)
+      }
+      console.warn(`Port ${candidate} busy; trying ${candidate + 1}…`)
+    }
+  }
+  throw new Error(`No free port found from ${preferred} to ${preferred + PORT_TRIES - 1}`)
+}
+
+listeningPort = await startListening()
+console.log(`PianoSmith  http://localhost:${listeningPort}`)
+for (const entries of Object.values(os.networkInterfaces())) {
+  for (const entry of entries || []) {
+    if (entry.family === 'IPv4' && !entry.internal) {
+      console.log(`             http://${entry.address}:${listeningPort}`)
+    }
+  }
+}

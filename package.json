@@ -11,6 +11,7 @@
     "dev": "node server/index.mjs",
     "build": "vite build && node scripts/stage-tizen.mjs",
     "build:desktop": "node scripts/build-app.cjs",
+    "build:win-msix": "node scripts/windows-msix/build.cjs",
     "start": "NODE_ENV=production node server/index.mjs",
     "release": "node scripts/run-release.mjs",
     "typecheck": "tsc --noEmit",
@@ -54,6 +55,8 @@
         "build/pianosmith_${version}_amd64.deb",
         "build/pianosmith-${version}-1.x86_64.rpm",
         "build/PianoSmith-${version}-win-x64.zip",
+        "build/PianoSmith-${version}-win-x64.msix",
+        "build/PianoSmith-${version}.cer",
         "build/PianoSmith-${version}.wgt",
         "build/PianoSmith-${version}.aab"
       ]
@@ -88,6 +91,7 @@
     "deboa": "^1.2.0",
     "pkg": "^5.8.1",
     "release-it": "^17.11.0",
+    "resedit": "^3.1.1",
     "rpm-builder": "^1.2.1",
     "typescript": "^5.6.3",
     "vite": "^6.0.7"

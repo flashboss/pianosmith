@@ -17,14 +17,14 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:5173 . Drop an MP3, WAV, M4A, FLAC, or MIDI file, paste a music link, or play the built-in demo. Loaded tracks are kept in a local library (IndexedDB): open **Brani salvati** to browse them, create folders, move tracks, or remove them without downloading or transcribing again. Use the gear next to **Nuova cartella** for sync: a **device bridge** (TV creates a code, another device sends the library over the same Server as MIDI), a **live shared folder** on Chromium (Drive, Dropbox, network share), and **ZIP** only as transport into that folder (import deposits songs; it never replaces the linked folder). **Video** records a 1920×1080 WebM of the performance. **MIDI** downloads the transcribed notes.
+Open the URL printed in the terminal (default http://localhost:5173; another port if that one is already taken). Drop an MP3, WAV, M4A, FLAC, or MIDI file, paste a music link, or play the built-in demo. Loaded tracks are kept in a local library (IndexedDB): open **Brani salvati** to browse them, create folders, move tracks, or remove them without downloading or transcribing again. Use the gear next to **Nuova cartella** for sync: a **device bridge** (TV creates a code, another device sends the library over the same Server as MIDI), a **live shared folder** on Chromium (Drive, Dropbox, network share), and **ZIP** only as transport into that folder (import deposits songs; it never replaces the linked folder). **Video** records a 1920×1080 WebM of the performance. **MIDI** downloads the transcribed notes.
 
 ```bash
 npm run build
 npm start
 ```
 
-Phones and TVs on the same LAN should set **Server** in the app to `http://<your-computer-lan-ip>:5173` while this process is running. There is no hosted cloud download server anymore — YouTube and other link downloads always go through your local machine.
+Phones and TVs on the same LAN should set **Server** in the app to `http://<your-computer-lan-ip>:<port>` (use the port printed when the server starts; usually 5173). There is no hosted cloud download server anymore — YouTube and other link downloads always go through your local machine.
 
 ## GitHub release (installable packages)
 
@@ -36,7 +36,8 @@ Phones and TVs on the same LAN should set **Server** in the app to `http://<your
 | `PianoSmith-*-mac-x64.pkg` | macOS Intel |
 | `pianosmith_*_amd64.deb` | Debian / Ubuntu |
 | `pianosmith-*-1.x86_64.rpm` | Fedora / RHEL |
-| `PianoSmith-*-win-x64.zip` | Windows x64 |
+| `PianoSmith-*-win-x64.zip` | Windows x64 (portable) |
+| `PianoSmith-*-win-x64.msix` | Windows x64 (MSIX sideload; install `.cer` first) |
 | `PianoSmith-*.wgt` | Samsung Tizen TV |
 | `PianoSmith-*.aab` | Android Play Store (TWA) |
 
@@ -48,6 +49,7 @@ npm run release                 # patch bump + packages + GitHub release
 npm run release -- --increment=minor
 npm run release -- --increment=major
 npm run build:desktop           # desktop packages only (into build/)
+npm run build:win-msix          # Windows MSIX (+ .cer) into build/
 npm run tizen:package           # .wgt into build/
 npm run android:aab             # .aab into build/ (needs JDK 17)
 npm run tizen:deploy -- --tv=192.168.0.165
@@ -63,7 +65,7 @@ The TV build is a web widget staged in `tizen-app/` by `npm run build`.
 TV_IP=192.168.0.165 ./scripts/tizen-install.sh
 ```
 
-That requires the Tizen Studio CLI (`tizen`, `sdb`) and a TV certificate profile. Local audio and MIDI **files** work inside the widget. For shared links, set **Server** to `http://<computer-lan-ip>:5173` while `npm run dev` / `npm start` is running on that computer.
+That requires the Tizen Studio CLI (`tizen`, `sdb`) and a TV certificate profile. Local audio and MIDI **files** work inside the widget. For shared links, set **Server** to `http://<computer-lan-ip>:<port>` (the port printed by the server) while `npm run dev` / `npm start` is running on that computer.
 
 The package id is `PianoSmith` and the app id is `PianoSmith.player`.
 
@@ -83,7 +85,7 @@ No bridge code is needed.
 
 ### Display + keyboard on two devices (e.g. Samsung TV + phone/PC)
 
-Both devices must use the **same Server** (`http://<lan-host>:5173` while `npm run dev` / `npm start` is running). The app server relays notes (`POST /api/midi/:code`, SSE `GET /api/midi/:code/stream`).
+Both devices must use the **same Server** (`http://<lan-host>:<port>` while `npm run dev` / `npm start` is running). The app server relays notes (`POST /api/midi/:code`, SSE `GET /api/midi/:code/stream`).
 
 1. On the **display** (usually the TV): home → **TV, devices, and server** → set Server if needed → **Display: create code**. Note the four-character code.
 2. On the **keyboard device** (phone, tablet, or PC with Web MIDI): open PianoSmith on the same Server (home screen is enough; you do not need to load a song) → enter the code → **Connect** → plug the MIDI keyboard into that device.

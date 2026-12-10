@@ -6,7 +6,7 @@
   const RELEASES_URL = `https://github.com/${GITHUB_REPO}/releases`
 
   const ASSET_PATTERNS = {
-    win: [/PianoSmith-[0-9.]+-win-x64\.zip$/i],
+    win: [/PianoSmith-[0-9.]+-win-x64\.msix$/i, /PianoSmith-[0-9.]+-win-x64\.zip$/i],
     'mac-arm64': [/PianoSmith-[0-9.]+-mac-arm64\.pkg$/i],
     'mac-x64': [/PianoSmith-[0-9.]+-mac-x64\.pkg$/i],
     'linux-deb': [/pianosmith_[0-9.]+_amd64\.deb$/i],

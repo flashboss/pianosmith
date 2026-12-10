@@ -582,12 +582,16 @@ export function getSyncStatus(): SyncStatus {
   const lastAt = lastRaw ? Number(lastRaw) : NaN
   const mode = localStorage.getItem(MODE_KEY) === 'handle' ? 'handle' : 'files'
   const canLink = canPickDirectory()
+  const liveHandle = Boolean(memoryDirectoryHandle)
   return {
     canLinkFolder: canLink,
     supported: true,
-    mode: canLink && mode === 'handle' ? 'handle' : 'files',
+    // Only advertise live folder mode when we actually hold a directory handle.
+    // A leftover folderName in localStorage alone used to mark linked=true and
+    // enable "Sync now", which then failed with syncFolderNone.
+    mode: canLink && mode === 'handle' && liveHandle ? 'handle' : 'files',
     folderName,
-    linked: Boolean(folderName) || mode === 'handle',
+    linked: liveHandle,
     auto: localStorage.getItem(AUTO_KEY) === '1',
     lastAt: Number.isFinite(lastAt) ? lastAt : null,
   }
@@ -601,22 +605,41 @@ export function isSyncAutoEnabled(): boolean {
   return localStorage.getItem(AUTO_KEY) === '1'
 }
 
+async function pickAndPersistDirectory(): Promise<FileSystemDirectoryHandle> {
+  if (!canPickDirectory()) throw new Error(t('syncUseZip'))
+  const handle = await window.showDirectoryPicker!({ id: 'pianosmith-library', mode: 'readwrite' })
+  await ensurePermission(handle, 'readwrite', { allowRequest: false })
+  localStorage.setItem(MODE_KEY, 'handle')
+  localStorage.setItem(NAME_KEY, (handle.name || '').trim() || t('syncFolder'))
+  await persistDirectoryHandle(handle)
+  return handle
+}
+
 async function linkedDirectory(mode: 'read' | 'readwrite'): Promise<FileSystemDirectoryHandle> {
-  const handle = await loadDirectoryHandle()
-  if (!handle) throw new Error(t('syncFolderNone'))
+  let handle = await loadDirectoryHandle()
+  if (!handle) {
+    // Stale UI state (folder name in localStorage, handle lost from IDB/memory).
+    // Re-link under the current user gesture (Sync now / Import ZIP / …).
+    try {
+      handle = await pickAndPersistDirectory()
+    } catch (error) {
+      const name = (error as { name?: string })?.name || ''
+      if (name === 'AbortError') throw new Error(t('syncFolderAborted'))
+      throw error instanceof Error ? error : new Error(t('syncFolderNone'))
+    }
+  }
   await ensurePermission(handle, mode, { allowRequest: true })
   return handle
 }
 
 export async function chooseSyncFolder(): Promise<SyncStatus> {
-  if (!canPickDirectory()) throw new Error(t('syncUseZip'))
-  const handle = await window.showDirectoryPicker!({ id: 'pianosmith-library', mode: 'readwrite' })
-  // Access was granted by the picker itself. Skipping requestPermission avoids Android
-  // failures once the click gesture has been consumed by showDirectoryPicker.
-  await ensurePermission(handle, 'readwrite', { allowRequest: false })
-  localStorage.setItem(MODE_KEY, 'handle')
-  localStorage.setItem(NAME_KEY, (handle.name || '').trim() || t('syncFolder'))
-  await persistDirectoryHandle(handle)
+  try {
+    await pickAndPersistDirectory()
+  } catch (error) {
+    const name = (error as { name?: string })?.name || ''
+    if (name === 'AbortError') throw new Error(t('syncFolderAborted'))
+    throw error
+  }
   return getSyncStatus()
 }
 
@@ -629,19 +652,23 @@ export async function disconnectSyncFolder(): Promise<SyncStatus> {
 }
 
 export async function restoreSyncLink(): Promise<SyncStatus> {
-  const status = getSyncStatus()
-  if (!status.canLinkFolder || localStorage.getItem(MODE_KEY) !== 'handle') return status
+  const wantedHandle = localStorage.getItem(MODE_KEY) === 'handle'
+  if (!canPickDirectory() || !wantedHandle) return getSyncStatus()
   try {
     const handle = await loadDirectoryHandle()
     if (!handle) {
-      // Keep the saved folder name so the UI does not flash "not linked" after a successful
-      // pick when IndexedDB could not round-trip the handle (common on Android Chrome).
+      // Name may remain for display, but without a FileSystemDirectoryHandle we are
+      // not live-linked — demote mode so "Sync now" is not enabled incorrectly.
+      localStorage.setItem(MODE_KEY, 'files')
       return getSyncStatus()
     }
     localStorage.setItem(MODE_KEY, 'handle')
-    localStorage.setItem(NAME_KEY, (handle.name || '').trim() || status.folderName || t('syncFolder'))
+    localStorage.setItem(
+      NAME_KEY,
+      (handle.name || '').trim() || localStorage.getItem(NAME_KEY) || t('syncFolder'),
+    )
   } catch {
-    // Keep cached name; permission is requested on sync.
+    // Keep cached name; permission is requested on the next sync click.
   }
   return getSyncStatus()
 }
