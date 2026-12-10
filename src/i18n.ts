@@ -195,6 +195,8 @@ const it: Dict = {
   renameFail: 'Non sono riuscito a rinominare',
   linksVia: 'Link musicali tramite {base}',
   linksReady: 'Link musicali pronti su questo computer.',
+  linksYtdlpMissing:
+    'Server attivo su {base}, ma yt-dlp non è disponibile. Installa yt-dlp (es. brew install yt-dlp) e riavvia PianoSmith.',
   serverUnreachable: 'Server non raggiungibile. Controlla l’indirizzo e che PianoSmith sia avviato.',
   linksNeedServer:
     'I link richiedono il server sul computer (yt-dlp). I file audio funzionano lo stesso.',
@@ -431,6 +433,8 @@ const en: Dict = {
   renameFail: 'Could not rename',
   linksVia: 'Music links via {base}',
   linksReady: 'Music links ready on this computer.',
+  linksYtdlpMissing:
+    'Server is up at {base}, but yt-dlp is missing. Install yt-dlp (e.g. brew install yt-dlp) and restart PianoSmith.',
   serverUnreachable: 'Server unreachable. Check the address and that PianoSmith is running.',
   linksNeedServer: 'Links need the computer server (yt-dlp). Audio files still work.',
   recognized: 'Detected: {name}',
@@ -627,6 +631,8 @@ const fr: Dict = {
   renameFail: 'Impossible de renommer',
   linksVia: 'Liens musicaux via {base}',
   linksReady: 'Liens musicaux prêts sur cet ordinateur.',
+  linksYtdlpMissing:
+    'Serveur actif sur {base}, mais yt-dlp est introuvable. Installez yt-dlp (ex. brew install yt-dlp) et redémarrez PianoSmith.',
   serverUnreachable: 'Serveur inaccessible. Vérifiez l’adresse et que PianoSmith est lancé.',
   linksNeedServer: 'Les liens nécessitent le serveur sur l’ordinateur (yt-dlp). Les fichiers audio fonctionnent quand même.',
   recognized: 'Détecté : {name}',
@@ -803,6 +809,8 @@ const es: Dict = {
   renameFail: 'No pude renombrar',
   linksVia: 'Enlaces musicales vía {base}',
   linksReady: 'Enlaces musicales listos en este ordenador.',
+  linksYtdlpMissing:
+    'Servidor activo en {base}, pero falta yt-dlp. Instala yt-dlp (p. ej. brew install yt-dlp) y reinicia PianoSmith.',
   serverUnreachable: 'Servidor inaccesible. Comprueba la dirección y que PianoSmith esté en marcha.',
   linksNeedServer: 'Los enlaces necesitan el servidor del ordenador (yt-dlp). Los archivos de audio sí funcionan.',
   recognized: 'Detectado: {name}',
@@ -979,6 +987,8 @@ const de: Dict = {
   renameFail: 'Umbenennen fehlgeschlagen',
   linksVia: 'Musiklinks über {base}',
   linksReady: 'Musiklinks auf diesem Computer bereit.',
+  linksYtdlpMissing:
+    'Server läuft unter {base}, aber yt-dlp fehlt. yt-dlp installieren (z. B. brew install yt-dlp) und PianoSmith neu starten.',
   serverUnreachable: 'Server nicht erreichbar. Adresse prüfen und sicherstellen, dass PianoSmith läuft.',
   linksNeedServer: 'Links brauchen den Computer-Server (yt-dlp). Audiodateien funktionieren trotzdem.',
   recognized: 'Erkannt: {name}',
@@ -1157,6 +1167,7 @@ const zh: Dict = {
   renameFail: '无法重命名',
   linksVia: '通过 {base} 获取音乐链接',
   linksReady: '本机音乐链接已就绪。',
+  linksYtdlpMissing: '服务器已在 {base} 运行，但未找到 yt-dlp。请安装 yt-dlp（例如 brew install yt-dlp）并重启 PianoSmith。',
   serverUnreachable: '无法连接服务器。请检查地址并确认 PianoSmith 已运行。',
   linksNeedServer: '链接需要电脑上的服务器（yt-dlp）。音频文件仍可使用。',
   recognized: '已识别：{name}',
@@ -1338,6 +1349,8 @@ const ja: Dict = {
   renameFail: '名前を変更できませんでした',
   linksVia: '{base} 経由の音楽リンク',
   linksReady: 'この PC で音楽リンクを利用できます。',
+  linksYtdlpMissing:
+    'サーバーは {base} で動作中ですが yt-dlp がありません。yt-dlp を入れて（例: brew install yt-dlp）PianoSmith を再起動してください。',
   serverUnreachable: 'サーバーに接続できません。アドレスと PianoSmith の起動を確認してください。',
   linksNeedServer: 'リンクには PC 上のサーバー（yt-dlp）が必要です。音声ファイルはそのまま使えます。',
   recognized: '認識: {name}',

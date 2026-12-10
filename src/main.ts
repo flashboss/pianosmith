@@ -4,7 +4,7 @@ import { initUpdateCheck } from './update-check'
 import {
   detectLink,
   fetchLink,
-  linkServerAvailable,
+  linkServerStatus,
   linkSourceName,
   searchVideos,
   serverBase,
@@ -3198,9 +3198,13 @@ function registerRemote() {
 
 async function refreshLinkServer() {
   const base = serverBase()
-  const ok = await linkServerAvailable()
-  if (ok) {
+  const status = await linkServerStatus()
+  if (status.reachable && status.ytdlp) {
     hint.textContent = base ? t('linksVia', { base }) : t('linksReady')
+    return
+  }
+  if (status.reachable && !status.ytdlp) {
+    hint.textContent = t('linksYtdlpMissing', { base: base || 'localhost' })
     return
   }
   hint.textContent = base ? t('serverUnreachable') : t('linksNeedServer')

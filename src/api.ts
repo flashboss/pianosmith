@@ -131,19 +131,32 @@ export async function fetchLink(input: string, signal?: AbortSignal): Promise<{ 
   return { blob: await response.blob(), title }
 }
 
-export async function linkServerAvailable(): Promise<boolean> {
+export type LinkServerStatus = {
+  reachable: boolean
+  ytdlp: boolean
+}
+
+/** Probe the API host. Reachable ≠ yt-dlp installed. */
+export async function linkServerStatus(): Promise<LinkServerStatus> {
   try {
     const controller = new AbortController()
     const timer = window.setTimeout(() => controller.abort(), 2500)
     const response = await fetch(`${serverBase()}/api/health`, { signal: controller.signal }).finally(() => {
       window.clearTimeout(timer)
     })
-    if (!response.ok) return false
-    const body = (await response.json()) as { ytdlp?: boolean }
-    return Boolean(body.ytdlp)
+    if (!response.ok) return { reachable: false, ytdlp: false }
+    const body = (await response.json()) as { ok?: boolean; ytdlp?: boolean; app?: string }
+    if (body.app && body.app !== 'pianosmith') return { reachable: false, ytdlp: false }
+    return { reachable: true, ytdlp: Boolean(body.ytdlp) }
   } catch {
-    return false
+    return { reachable: false, ytdlp: false }
   }
+}
+
+/** True when the PianoSmith API answers (yt-dlp may still be missing). */
+export async function linkServerAvailable(): Promise<boolean> {
+  const status = await linkServerStatus()
+  return status.reachable
 }
 
 export type SearchVideo = {

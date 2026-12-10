@@ -280,10 +280,24 @@ async function searchYouTube(query, targetSeconds) {
 }
 
 function commandEnv() {
-  const extra = ['/opt/homebrew/bin', '/usr/local/bin'].filter((dir) => existsSync(dir))
+  const extra = [
+    '/opt/homebrew/bin',
+    '/usr/local/bin',
+    '/opt/local/bin',
+    path.join(os.homedir(), '.local', 'bin'),
+  ].filter((dir) => existsSync(dir))
   const current = process.env.PATH || ''
   const merged = [...extra, ...current.split(path.delimiter)].filter(Boolean)
   return { ...process.env, PATH: [...new Set(merged)].join(path.delimiter) }
+}
+
+function resolveCmd(cmd) {
+  if (cmd.includes(path.sep) || cmd.startsWith('.')) return cmd
+  for (const dir of commandEnv().PATH.split(path.delimiter)) {
+    const candidate = path.join(dir, cmd)
+    if (existsSync(candidate)) return candidate
+  }
+  return cmd
 }
 
 function ffmpegDir() {
@@ -295,7 +309,7 @@ function ffmpegDir() {
 
 function run(cmd, args, cwd, timeoutMs = 180000) {
   return new Promise((resolve, reject) => {
-    const child = spawn(cmd, args, { cwd, env: commandEnv() })
+    const child = spawn(resolveCmd(cmd), args, { cwd, env: commandEnv() })
     let stdout = ''
     let stderr = ''
     const timer = setTimeout(() => {
