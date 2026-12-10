@@ -427,6 +427,7 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 cd "${dollar}{RESOURCES}"
+export PIANOSMITH_RESOURCES="${dollar}{RESOURCES}"
 "${dollar}{EXECUTABLE}" >>"${dollar}{LOG_FILE}" 2>&1 &
 PID=${dollar}!
 
@@ -800,6 +801,9 @@ ${focusJxa}
             env["PATH"] = pathPrefix
         }
         env["NODE_ENV"] = "production"
+        // Real filesystem path for child spawns (yt-dlp). Static assets still come
+        // from the pkg snapshot via entry.js when PIANOSMITH_ROOT is unset.
+        env["PIANOSMITH_RESOURCES"] = resourcesPath
         if env["PORT"] == nil || env["PORT"]?.isEmpty == true {
             env["PORT"] = "\\(preferredPort)"
         }
@@ -1265,6 +1269,9 @@ sleep 0.3
 
 # If PianoSmith was running before the upgrade, reopen the new binary for the
 # console user so they land on the freshly installed build immediately.
+# cd out of the installer sandbox first — a PWD under PKInstallSandbox.* makes
+# child spawns (yt-dlp) fail with ENOENT after the sandbox is deleted.
+cd /tmp 2>/dev/null || cd / 2>/dev/null || true
 if [ "$was_running" -eq 1 ] && [ -d "$APP_PATH" ] && [ -n "$CONSOLE_USER" ] && [ "$CONSOLE_USER" != "root" ]; then
   if [ -n "$CONSOLE_UID" ]; then
     launchctl asuser "$CONSOLE_UID" /usr/bin/open -n -a "$APP_PATH" >/dev/null 2>&1 \\

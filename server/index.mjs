@@ -291,10 +291,43 @@ function commandEnv() {
   return { ...process.env, PATH: [...new Set(merged)].join(path.delimiter) }
 }
 
+/** Directories that exist for Node inside pkg but are invalid as OS spawn cwd. */
+function isRealOsDir(dir) {
+  if (!dir || typeof dir !== 'string') return false
+  if (dir.startsWith('/snapshot')) return false
+  if (dir.includes('PKInstallSandbox')) return false
+  try {
+    return existsSync(dir) && statSync(dir).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+/**
+ * cwd for child processes. Never use the pkg snapshot root or a vanished
+ * installer sandbox — spawn() then fails with ENOENT even when yt-dlp exists.
+ */
+function spawnCwd(preferred) {
+  if (isRealOsDir(preferred)) return preferred
+  if (isRealOsDir(process.env.PIANOSMITH_RESOURCES)) return process.env.PIANOSMITH_RESOURCES
+  if (isRealOsDir(process.cwd())) return process.cwd()
+  return os.tmpdir()
+}
+
 function resolveCmd(cmd) {
   if (cmd.includes(path.sep) || cmd.startsWith('.')) return cmd
-  for (const dir of commandEnv().PATH.split(path.delimiter)) {
+  const env = commandEnv()
+  for (const dir of env.PATH.split(path.delimiter)) {
     const candidate = path.join(dir, cmd)
+    if (existsSync(candidate)) return candidate
+  }
+  // Common absolute fallbacks when PATH is minimal (GUI / LaunchAgent).
+  for (const candidate of [
+    `/opt/homebrew/bin/${cmd}`,
+    `/usr/local/bin/${cmd}`,
+    `/opt/local/bin/${cmd}`,
+    path.join(os.homedir(), '.local', 'bin', cmd),
+  ]) {
     if (existsSync(candidate)) return candidate
   }
   return cmd
@@ -309,7 +342,7 @@ function ffmpegDir() {
 
 function run(cmd, args, cwd, timeoutMs = 180000) {
   return new Promise((resolve, reject) => {
-    const child = spawn(resolveCmd(cmd), args, { cwd, env: commandEnv() })
+    const child = spawn(resolveCmd(cmd), args, { cwd: spawnCwd(cwd), env: commandEnv() })
     let stdout = ''
     let stderr = ''
     const timer = setTimeout(() => {
