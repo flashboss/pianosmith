@@ -1,0 +1,98 @@
+/**
+ * JXA: focus an existing browser tab for the PianoSmith local UI.
+ * Usage: osascript -l JavaScript scripts/mac-focus-frontend.jxa "http://127.0.0.1:5173/"
+ * Prints "found" or "missing".
+ */
+function run(argv) {
+  var target = argv[0]
+  var browsers = [
+    { name: 'Google Chrome', kind: 'chromium' },
+    { name: 'Microsoft Edge', kind: 'chromium' },
+    { name: 'Brave Browser', kind: 'chromium' },
+    { name: 'Arc', kind: 'chromium' },
+    { name: 'Comet', kind: 'chromium' },
+    { name: 'Vivaldi', kind: 'chromium' },
+    { name: 'Chromium', kind: 'chromium' },
+    { name: 'Opera', kind: 'chromium' },
+    { name: 'Orion', kind: 'chromium' },
+    { name: 'Safari', kind: 'safari' },
+  ]
+
+  function splitHttpUrl(value) {
+    var match = /^(https?):\/\/([^/?#]+)([^?#]*)/i.exec(String(value || '').trim())
+    if (!match) return null
+    var pathname = match[3] || '/'
+    if (pathname.charAt(0) !== '/') pathname = '/' + pathname
+    return {
+      protocol: match[1].toLowerCase() + ':',
+      host: match[2].toLowerCase(),
+      pathname: pathname,
+    }
+  }
+
+  function hostKey(host) {
+    var m = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.exec(String(host || ''))
+    if (m) return 'loopback' + (m[2] || '')
+    return String(host || '').toLowerCase()
+  }
+
+  function matches(openUrl) {
+    var open = splitHttpUrl(openUrl)
+    var want = splitHttpUrl(target)
+    if (!open || !want) return false
+    if (open.protocol !== want.protocol) return false
+    if (hostKey(open.host) !== hostKey(want.host)) return false
+    var base = want.pathname.charAt(want.pathname.length - 1) === '/' ? want.pathname : want.pathname + '/'
+    var path = open.pathname.charAt(open.pathname.length - 1) === '/' ? open.pathname : open.pathname + '/'
+    return path === base || path.indexOf(base) === 0
+  }
+
+  var running = []
+  try {
+    var listed = Application('System Events').processes.name()
+    running = [].slice.call(listed).map(function (name) {
+      return String(name)
+    })
+  } catch (error) {
+    return 'missing'
+  }
+
+  for (var i = 0; i < browsers.length; i++) {
+    var spec = browsers[i]
+    if (running.indexOf(spec.name) < 0) continue
+    try {
+      var app = Application(spec.name)
+      var windows = [].slice.call(app.windows())
+      for (var w = 0; w < windows.length; w++) {
+        var win = windows[w]
+        var tabs = []
+        try {
+          tabs = [].slice.call(win.tabs())
+        } catch (error) {
+          continue
+        }
+        for (var t = 0; t < tabs.length; t++) {
+          var tabUrl = ''
+          try {
+            tabUrl = String(tabs[t].url())
+          } catch (error) {
+            continue
+          }
+          if (!matches(tabUrl)) continue
+          try {
+            if (spec.kind === 'safari') win.currentTab = tabs[t]
+            else win.activeTabIndex = t + 1
+          } catch (error) {}
+          try {
+            win.index = 1
+          } catch (error) {}
+          try {
+            app.activate()
+          } catch (error) {}
+          return 'found'
+        }
+      }
+    } catch (error) {}
+  }
+  return 'missing'
+}

@@ -206,13 +206,103 @@ function Set-AutostartEnabled([bool]$Enabled) {
 
 Set-AutostartEnabled (Get-AutostartPreferred)
 
+function Test-PianoSmithUrl([string]$OpenUrl, [string]$Target) {
+  if ([string]::IsNullOrWhiteSpace($OpenUrl) -or [string]::IsNullOrWhiteSpace($Target)) { return $false }
+  $candidate = $OpenUrl.Trim()
+  if ($candidate -notmatch '^[a-zA-Z][a-zA-Z0-9+.-]*:') { $candidate = "http://$candidate" }
+  try {
+    $open = [Uri]$candidate
+    $want = [Uri]$Target
+    if ($open.Scheme -ne $want.Scheme) { return $false }
+    $norm = {
+      param($h)
+      if ($h -match '^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$') { return "loopback$($Matches[2])" }
+      return $h.ToLowerInvariant()
+    }
+    if ((& $norm $open.Authority) -ne (& $norm $want.Authority)) { return $false }
+    $base = $want.AbsolutePath
+    if (-not $base.EndsWith("/")) { $base += "/" }
+    $path = $open.AbsolutePath
+    if (-not $path.EndsWith("/")) { $path += "/" }
+    return ($path -eq $base -or $path.StartsWith($base))
+  } catch { return $false }
+}
+
+function Focus-PianoSmithBrowser([string]$Target) {
+  try {
+    Add-Type -AssemblyName UIAutomationClient -ErrorAction SilentlyContinue
+    Add-Type -AssemblyName UIAutomationTypes -ErrorAction SilentlyContinue
+    Add-Type -Namespace PianoSmithTray -Name WinFocus -MemberDefinition @"
+      [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool SetForegroundWindow(System.IntPtr hWnd);
+      [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr hWnd, int nCmdShow);
+"@ -ErrorAction SilentlyContinue
+  } catch { return $false }
+
+  $processNames = @("chrome", "msedge", "brave", "vivaldi", "opera", "firefox")
+  try {
+    $root = [System.Windows.Automation.AutomationElement]::RootElement
+    $editType = [System.Windows.Automation.ControlType]::Edit
+    $tabType = [System.Windows.Automation.ControlType]::TabItem
+    $cond = New-Object System.Windows.Automation.OrCondition @(
+      (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, $editType)),
+      (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, $tabType))
+    )
+    foreach ($name in $processNames) {
+      $procs = @(Get-Process -Name $name -ErrorAction SilentlyContinue)
+      foreach ($proc in $procs) {
+        try {
+          $pidCond = New-Object System.Windows.Automation.PropertyCondition(
+            [System.Windows.Automation.AutomationElement]::ProcessIdProperty, $proc.Id)
+          $windows = $root.FindAll([System.Windows.Automation.TreeScope]::Children, $pidCond)
+          foreach ($win in $windows) {
+            $nodes = $win.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)
+            foreach ($node in $nodes) {
+              $texts = New-Object System.Collections.Generic.List[string]
+              try { [void]$texts.Add([string]$node.Current.Name) } catch {}
+              try {
+                $value = $node.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+                [void]$texts.Add([string]$value.Current.Value)
+              } catch {}
+              $matched = $false
+              foreach ($text in $texts) {
+                if (Test-PianoSmithUrl $text $Target) { $matched = $true; break }
+              }
+              if (-not $matched) { continue }
+              try {
+                $select = $node.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
+                $select.Select()
+              } catch {}
+              $hwnd = [IntPtr]$win.Current.NativeWindowHandle
+              if ($hwnd -ne [IntPtr]::Zero) {
+                [void][PianoSmithTray.WinFocus]::ShowWindow($hwnd, 9)
+                [void][PianoSmithTray.WinFocus]::SetForegroundWindow($hwnd)
+              }
+              return $true
+            }
+          }
+        } catch {}
+      }
+    }
+  } catch {}
+  return $false
+}
+
+function Open-PianoSmithFrontend([string]$Url) {
+  if (Focus-PianoSmithBrowser $Url) { return }
+  if ($Url -match '127\.0\.0\.1') {
+    $alt = $Url -replace '127\.0\.0\.1', 'localhost'
+    if (Focus-PianoSmithBrowser $alt) { return }
+  }
+  try { Start-Process $Url } catch {}
+}
+
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
 
 $itemOpen = New-Object System.Windows.Forms.ToolStripMenuItem("Open in Browser")
 $itemOpen.add_Click({
   $p = Find-PianoSmithPort $httpPort
   if ($p -gt 0) { $script:httpPort = $p; $script:frontendUrl = "http://127.0.0.1:$p/" }
-  try { Start-Process $frontendUrl } catch {}
+  Open-PianoSmithFrontend $frontendUrl
 })
 [void]$menu.Items.Add($itemOpen)
 
@@ -255,7 +345,7 @@ $itemExit.add_Click({
 
 $notifyIcon.ContextMenuStrip = $menu
 $notifyIcon.add_DoubleClick({
-  try { Start-Process $frontendUrl } catch {}
+  Open-PianoSmithFrontend $frontendUrl
 })
 
 $balloonTimer = New-Object System.Windows.Forms.Timer

@@ -438,7 +438,18 @@ if [ -z "${dollar}{READY}" ]; then
   exit 1
 fi
 
-open "http://127.0.0.1:${dollar}{READY}" >/dev/null 2>&1 || true
+FOCUS_JXA="${dollar}{RESOURCES}/mac-focus-frontend.jxa"
+TARGET="http://127.0.0.1:${dollar}{READY}/"
+FOCUSED=""
+if [ -f "${dollar}{FOCUS_JXA}" ]; then
+  FOCUSED="$(/usr/bin/osascript -l JavaScript "${dollar}{FOCUS_JXA}" "${dollar}{TARGET}" 2>/dev/null || true)"
+  if ! printf '%s' "${dollar}{FOCUSED}" | grep -q found; then
+    FOCUSED="$(/usr/bin/osascript -l JavaScript "${dollar}{FOCUS_JXA}" "http://localhost:${dollar}{READY}/" 2>/dev/null || true)"
+  fi
+fi
+if ! printf '%s' "${dollar}{FOCUSED}" | grep -q found; then
+  open "${dollar}{TARGET}" >/dev/null 2>&1 || true
+fi
 if kill -0 "${dollar}{PID}" 2>/dev/null; then
   wait "${dollar}{PID}"
 fi
@@ -450,6 +461,12 @@ fi
 function writeSwiftMacLauncher(launcherPath) {
   // Mirrors myhomegames-server dock / menu bar launcher: About, Open at Login,
   // status item, localized strings, dock menu, reopen → browser.
+  const focusJxaPath = path.join(__dirname, 'mac-focus-frontend.jxa')
+  const focusJxa = fs
+    .readFileSync(focusJxaPath, 'utf8')
+    // Strip the file header comment block for a cleaner embedded script.
+    .replace(/^\/\*\*[\s\S]*?\*\/\s*/, '')
+    .trim()
   const swiftSource = `import Cocoa
 import Foundation
 import ServiceManagement
@@ -557,9 +574,39 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         _ = NSApp.requestUserAttention(.informationalRequest)
     }
 
+    private static let focusJXA = #"""
+${focusJxa}
+"""#
+
+    /// Focus an existing tab for the local UI; return true when found.
+    private func focusExistingBrowser(at target: String) -> Bool {
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        task.arguments = ["-l", "JavaScript", "-e", Self.focusJXA, target]
+        let pipe = Pipe()
+        task.standardOutput = pipe
+        task.standardError = FileHandle.nullDevice
+        do {
+            try task.run()
+            task.waitUntilExit()
+        } catch {
+            return false
+        }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        let out = String(data: data, encoding: .utf8) ?? ""
+        return out.contains("found")
+    }
+
     func openBrowser(port: Int? = nil) {
         let p = port ?? listeningPort ?? preferredPort
-        if let url = URL(string: "http://127.0.0.1:\\(p)") {
+        let targets = [
+            "http://127.0.0.1:\\(p)/",
+            "http://localhost:\\(p)/",
+        ]
+        for target in targets {
+            if focusExistingBrowser(at: target) { return }
+        }
+        if let url = URL(string: targets[0]) {
             NSWorkspace.shared.open(url)
         }
     }
@@ -952,6 +999,10 @@ function createMacApp(binaryPath) {
   writeEnv(resources)
   writeReadme(resources)
   writeServerInfo(resources)
+  const focusJxaSrc = path.join(__dirname, 'mac-focus-frontend.jxa')
+  if (fs.existsSync(focusJxaSrc)) {
+    fs.copyFileSync(focusJxaSrc, path.join(resources, 'mac-focus-frontend.jxa'))
+  }
 
   // Also stamp a Finder custom icon on the .app (Icon\r). Survives pkg install even when
   // Launch Services is slow to pick up AppIcon.icns.

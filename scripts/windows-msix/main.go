@@ -257,7 +257,136 @@ func startServer(dir string, fileEnv map[string]string, preferred int) (*exec.Cm
 	return cmd, nil
 }
 
+const windowsFocusScript = `
+$ErrorActionPreference = "Stop"
+$Target = $env:PIANOSMITH_FRONTEND_URL
+if ([string]::IsNullOrWhiteSpace($Target)) { exit 1 }
+
+function Test-PianoSmithUrl([string]$OpenUrl) {
+  if ([string]::IsNullOrWhiteSpace($OpenUrl)) { return $false }
+  $candidate = $OpenUrl.Trim()
+  if ($candidate -notmatch '^[a-zA-Z][a-zA-Z0-9+.-]*:') { $candidate = "http://$candidate" }
+  try {
+    $open = [Uri]$candidate
+    $want = [Uri]$Target
+    if ($open.Scheme -ne $want.Scheme) { return $false }
+    $openHost = $open.Authority.ToLowerInvariant()
+    $wantHost = $want.Authority.ToLowerInvariant()
+    $normalize = {
+      param($h)
+      if ($h -match '^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$') { return "loopback$($Matches[2])" }
+      return $h
+    }
+    if ((& $normalize $openHost) -ne (& $normalize $wantHost)) { return $false }
+    $base = $want.AbsolutePath
+    if (-not $base.EndsWith("/")) { $base += "/" }
+    $path = $open.AbsolutePath
+    if (-not $path.EndsWith("/")) { $path += "/" }
+    return ($path -eq $base -or $path.StartsWith($base))
+  } catch { return $false }
+}
+
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public class PianoSmithWindow {
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+}
+"@
+
+$processNames = @("chrome", "msedge", "brave", "vivaldi", "opera", "firefox")
+$root = [System.Windows.Automation.AutomationElement]::RootElement
+$editType = [System.Windows.Automation.ControlType]::Edit
+$tabType = [System.Windows.Automation.ControlType]::TabItem
+$cond = New-Object System.Windows.Automation.OrCondition @(
+  (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, $editType)),
+  (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, $tabType))
+)
+
+foreach ($name in $processNames) {
+  $procs = @(Get-Process -Name $name -ErrorAction SilentlyContinue)
+  foreach ($proc in $procs) {
+    try {
+      $pidCond = New-Object System.Windows.Automation.PropertyCondition(
+        [System.Windows.Automation.AutomationElement]::ProcessIdProperty, $proc.Id)
+      $windows = $root.FindAll([System.Windows.Automation.TreeScope]::Children, $pidCond)
+      foreach ($win in $windows) {
+        $nodes = $win.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)
+        foreach ($node in $nodes) {
+          $texts = New-Object System.Collections.Generic.List[string]
+          try { [void]$texts.Add([string]$node.Current.Name) } catch {}
+          try {
+            $value = $node.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+            [void]$texts.Add([string]$value.Current.Value)
+          } catch {}
+          $matched = $false
+          foreach ($text in $texts) { if (Test-PianoSmithUrl $text) { $matched = $true; break } }
+          if (-not $matched) { continue }
+          try {
+            $select = $node.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
+            $select.Select()
+          } catch {}
+          $hwnd = [IntPtr]$win.Current.NativeWindowHandle
+          if ($hwnd -ne [IntPtr]::Zero) {
+            [PianoSmithWindow]::ShowWindow($hwnd, 9) | Out-Null
+            [PianoSmithWindow]::SetForegroundWindow($hwnd) | Out-Null
+          }
+          Write-Output "found"
+          exit 0
+        }
+      }
+    } catch {}
+  }
+}
+Write-Output "missing"
+exit 0
+`
+
+func focusExistingBrowser(url string) bool {
+	cmd := exec.Command(
+		"powershell.exe",
+		"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", "-",
+	)
+	cmd.Env = append(os.Environ(), "PIANOSMITH_FRONTEND_URL="+url)
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	var stdout bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stdout
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return false
+	}
+	if err := cmd.Start(); err != nil {
+		return false
+	}
+	_, _ = io.WriteString(stdin, windowsFocusScript)
+	_ = stdin.Close()
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case <-done:
+	case <-time.After(8 * time.Second):
+		_ = cmd.Process.Kill()
+		<-done
+		return false
+	}
+	return strings.Contains(stdout.String(), "found")
+}
+
 func openBrowser(url string) {
+	if focusExistingBrowser(url) {
+		return
+	}
+	// Also try localhost equivalent when the URL uses 127.0.0.1
+	if strings.Contains(url, "127.0.0.1") {
+		alt := strings.Replace(url, "127.0.0.1", "localhost", 1)
+		if focusExistingBrowser(alt) {
+			return
+		}
+	}
 	cmd := exec.Command("cmd", "/c", "start", "", url)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	_ = cmd.Start()
