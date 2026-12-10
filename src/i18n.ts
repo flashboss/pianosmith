@@ -30,6 +30,8 @@ const it: Dict = {
   watchDemo: 'Guarda la demo',
   savedSongs: 'Brani salvati',
   savedSongsCount: 'Brani salvati · {n}',
+  updateAvailable: 'Aggiorna a {version}',
+  updateAvailableAria: 'Aggiorna PianoSmith alla versione {version}',
   tvPhoneServer: 'TV, dispositivi e server',
   server: 'Server',
   serverHint:
@@ -264,6 +266,8 @@ const en: Dict = {
   watchDemo: 'Watch the demo',
   savedSongs: 'Saved songs',
   savedSongsCount: 'Saved songs · {n}',
+  updateAvailable: 'Update to {version}',
+  updateAvailableAria: 'Update PianoSmith to version {version}',
   tvPhoneServer: 'TV, devices, and server',
   server: 'Server',
   serverHint:
@@ -496,6 +500,8 @@ const fr: Dict = {
   watchDemo: 'Voir la démo',
   savedSongs: 'Morceaux enregistrés',
   savedSongsCount: 'Morceaux enregistrés · {n}',
+  updateAvailable: 'Mettre à jour vers {version}',
+  updateAvailableAria: 'Mettre à jour PianoSmith vers la version {version}',
   tvPhoneServer: 'TV, appareils et serveur',
   server: 'Serveur',
   serverHint:
@@ -688,6 +694,8 @@ const es: Dict = {
   watchDemo: 'Ver la demo',
   savedSongs: 'Canciones guardadas',
   savedSongsCount: 'Canciones guardadas · {n}',
+  updateAvailable: 'Actualizar a {version}',
+  updateAvailableAria: 'Actualizar PianoSmith a la versión {version}',
   tvPhoneServer: 'TV, dispositivos y servidor',
   server: 'Servidor',
   serverHint:
@@ -862,6 +870,8 @@ const de: Dict = {
   watchDemo: 'Demo ansehen',
   savedSongs: 'Gespeicherte Stücke',
   savedSongsCount: 'Gespeicherte Stücke · {n}',
+  updateAvailable: 'Auf {version} aktualisieren',
+  updateAvailableAria: 'PianoSmith auf Version {version} aktualisieren',
   tvPhoneServer: 'TV, Geräte und Server',
   server: 'Server',
   serverHint:
@@ -1037,6 +1047,8 @@ const zh: Dict = {
   watchDemo: '观看演示',
   savedSongs: '已保存曲目',
   savedSongsCount: '已保存曲目 · {n}',
+  updateAvailable: '更新到 {version}',
+  updateAvailableAria: '将 PianoSmith 更新到 {version}',
   tvPhoneServer: '电视、设备与服务器',
   server: '服务器',
   serverHint: '音频和 MIDI 可在本机使用。服务器字段默认为此页面地址；仅当电视或手机需要其他主机时再修改。',
@@ -1215,6 +1227,8 @@ const ja: Dict = {
   watchDemo: 'デモを見る',
   savedSongs: '保存した曲',
   savedSongsCount: '保存した曲 · {n}',
+  updateAvailable: '{version} に更新',
+  updateAvailableAria: 'PianoSmith を {version} に更新',
   tvPhoneServer: 'TV・デバイス・サーバー',
   server: 'サーバー',
   serverHint:

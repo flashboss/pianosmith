@@ -1,5 +1,6 @@
 import './style.css'
 import { initI18n, t } from './i18n'
+import { initUpdateCheck } from './update-check'
 import {
   detectLink,
   fetchLink,
@@ -84,6 +85,7 @@ import { transcribeAudio } from './transcribe'
 import type { NoteEvent, RawNote } from './types'
 
 initI18n()
+void initUpdateCheck()
 
 const canvas = el<HTMLCanvasElement>('stage')
 const ctx = canvas.getContext('2d')
