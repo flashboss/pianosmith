@@ -6,6 +6,10 @@ export default defineConfig({
     host: true,
     port: 5173,
   },
+  worker: {
+    // Transcription worker dynamically imports TF.js / Basic Pitch (code-splitting).
+    format: 'es',
+  },
   build: {
     target: 'es2020',
     chunkSizeWarningLimit: 2500,

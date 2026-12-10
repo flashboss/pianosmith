@@ -1404,9 +1404,13 @@ async function loadFile(file: File) {
     const bytes = await file.arrayBuffer()
     const audio = await transport.decode(bytes.slice(0))
     if (!job.alive()) return
-    const raw = await transcribeAudio(audio, (label, ratio) => {
-      if (job.alive()) setStatus(label, ratio)
-    })
+    const raw = await transcribeAudio(
+      audio,
+      (label, ratio) => {
+        if (job.alive()) setStatus(label, ratio)
+      },
+      job.signal,
+    )
     if (!job.alive()) return
     const title = file.name.replace(/\.[^.]+$/, '') || 'Audio'
     const levels = buildPreparedLevels(raw)
@@ -1473,9 +1477,13 @@ async function loadLink(url: string) {
     setStatus(t('loadingAudio'), 0.05)
     const audio = await transport.decode(bytes.slice(0))
     if (!job.alive()) return
-    const raw = await transcribeAudio(audio, (label, ratio) => {
-      if (job.alive()) setStatus(label, ratio)
-    })
+    const raw = await transcribeAudio(
+      audio,
+      (label, ratio) => {
+        if (job.alive()) setStatus(label, ratio)
+      },
+      job.signal,
+    )
     if (!job.alive()) return
     const levels = buildPreparedLevels(raw)
     await startSong(downloaded.title, levels, audio, job.alive)

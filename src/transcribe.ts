@@ -1,153 +1,162 @@
 import { t } from './i18n'
 import type { RawNote } from './types'
+import {
+  transcribeSamples,
+  type ProgressPhase,
+  type TranscribeWorkerIn,
+  type TranscribeWorkerOut,
+} from './transcribe-core'
 
-type TfBackend = 'webgl' | 'cpu'
+let worker: Worker | null = null
+let workerBroken = false
+let nextJobId = 1
+/** After a WebGL failure inside the worker, prefer CPU for later jobs. */
+let preferCpu = false
 
-let modelPromise: Promise<import('@spotify/basic-pitch').BasicPitch> | null = null
-let modelBackend: TfBackend | null = null
-/** After a WebGL shader/runtime failure, stay on CPU for the rest of the session. */
-let forceCpu = false
-
-function isLikelyWebGlFailure(error: unknown): boolean {
-  const msg = String((error as { message?: string })?.message || error || '').toLowerCase()
-  return (
-    msg.includes('fragment shader') ||
-    msg.includes('vertex shader') ||
-    msg.includes('failed to compile') ||
-    msg.includes('shader') ||
-    msg.includes('webgl') ||
-    msg.includes('gl_invalid') ||
-    msg.includes('context lost')
-  )
+function modelUrl(): string {
+  return new URL(`${import.meta.env.BASE_URL}model/model.json`, self.location.href).toString()
 }
 
-async function setTfBackend(preferred: TfBackend): Promise<TfBackend> {
-  const tf = await import('@tensorflow/tfjs')
-  const order: TfBackend[] = preferred === 'cpu' || forceCpu ? ['cpu'] : ['webgl', 'cpu']
-  let lastError: unknown
-  for (const backend of order) {
-    try {
-      await tf.setBackend(backend)
-      await tf.ready()
-      if (tf.getBackend() === backend) return backend
-    } catch (error) {
-      lastError = error
-    }
-  }
-  throw lastError instanceof Error ? lastError : new Error('No TensorFlow.js backend available')
+function phaseLabel(phase: ProgressPhase): string {
+  return t(phase)
 }
 
-async function loadModel(preferred: TfBackend = 'webgl') {
-  const want: TfBackend = forceCpu ? 'cpu' : preferred
-  if (modelPromise && modelBackend === want) return modelPromise
-
-  modelPromise = (async () => {
-    modelBackend = await setTfBackend(want)
-    const { BasicPitch } = await import('@spotify/basic-pitch')
-    const url = new URL(`${import.meta.env.BASE_URL}model/model.json`, window.location.href).toString()
-    return new BasicPitch(url)
-  })()
-
-  try {
-    return await modelPromise
-  } catch (error) {
-    modelPromise = null
-    modelBackend = null
-    throw error
-  }
-}
-
-async function toModelBuffer(buffer: AudioBuffer): Promise<AudioBuffer> {
+async function toMonoSamples(buffer: AudioBuffer): Promise<Float32Array> {
   const length = Math.max(1, Math.ceil(buffer.duration * 22050))
   const offline = new OfflineAudioContext(1, length, 22050)
   const source = offline.createBufferSource()
   source.buffer = buffer
   source.connect(offline.destination)
   source.start(0)
-  return offline.startRendering()
+  const rendered = await offline.startRendering()
+  // Copy so the buffer backing store can be transferred to the worker.
+  return rendered.getChannelData(0).slice()
 }
 
-async function runBasicPitch(
-  basicPitch: import('@spotify/basic-pitch').BasicPitch,
-  mono: AudioBuffer,
-  onProgress: (label: string, ratio: number | null) => void,
-): Promise<{ frames: number[][]; onsets: number[][] }> {
-  const frames: number[][] = []
-  const onsets: number[][] = []
-  await basicPitch.evaluateModel(
-    mono,
-    (frameChunk, onsetChunk) => {
-      frames.push(...frameChunk)
-      onsets.push(...onsetChunk)
-    },
-    (percent) => {
-      onProgress(t('transcribing'), percent)
-    },
-  )
-  return { frames, onsets }
-}
-
-function notesFromFrames(
-  frames: number[][],
-  onsets: number[][],
-  noteFramesToTime: (events: ReturnType<typeof import('@spotify/basic-pitch').outputToNotesPoly>) => Array<{
-    startTimeSeconds: number
-    durationSeconds: number
-    pitchMidi: number
-    amplitude: number
-  }>,
-  outputToNotesPoly: typeof import('@spotify/basic-pitch').outputToNotesPoly,
-): RawNote[] {
-  if (frames.length === 0) return []
-  const events = outputToNotesPoly(frames, onsets, 0.34, 0.28, 5)
-  const timed = noteFramesToTime(events)
-  const notes: RawNote[] = []
-  for (const event of timed) {
-    let start = event.startTimeSeconds
-    let duration = event.durationSeconds
-    if (start < 0) {
-      duration += start
-      start = 0
-    }
-    if (duration < 0.045) continue
-    if (event.pitchMidi < 21 || event.pitchMidi > 108) continue
-    notes.push({
-      midi: event.pitchMidi,
-      start,
-      end: start + duration,
-      velocity: Math.max(0.2, Math.min(1, event.amplitude || 0.7)),
+function getWorker(): Worker | null {
+  if (workerBroken || typeof Worker === 'undefined') return null
+  if (worker) return worker
+  try {
+    worker = new Worker(new URL('./transcribe.worker.ts', import.meta.url), { type: 'module' })
+    worker.addEventListener('error', () => {
+      workerBroken = true
+      try {
+        worker?.terminate()
+      } catch {
+        /* ignore */
+      }
+      worker = null
     })
+    return worker
+  } catch {
+    workerBroken = true
+    worker = null
+    return null
   }
-  return notes
+}
+
+function transcribeInWorker(
+  samples: Float32Array,
+  onProgress: (label: string, ratio: number | null) => void,
+  signal?: AbortSignal,
+): Promise<RawNote[]> {
+  const w = getWorker()
+  if (!w) return Promise.reject(new Error('WORKER_UNAVAILABLE'))
+
+  const id = nextJobId++
+  const copy = samples.slice()
+
+  return new Promise<RawNote[]>((resolve, reject) => {
+    const onAbort = () => {
+      cleanup()
+      // Terminate so heavy TF.js work stops; a fresh worker is created on the next job.
+      try {
+        w.terminate()
+      } catch {
+        /* ignore */
+      }
+      if (worker === w) worker = null
+      reject(new DOMException('Aborted', 'AbortError'))
+    }
+
+    const onMessage = (event: MessageEvent<TranscribeWorkerOut>) => {
+      const message = event.data
+      if (!message || message.id !== id) return
+      if (message.type === 'progress') {
+        onProgress(phaseLabel(message.phase), message.ratio)
+        return
+      }
+      if (message.type === 'done') {
+        if (message.backend === 'cpu') preferCpu = true
+        cleanup()
+        resolve(message.notes)
+        return
+      }
+      if (message.type === 'error') {
+        cleanup()
+        reject(new Error(message.message))
+      }
+    }
+
+    const cleanup = () => {
+      w.removeEventListener('message', onMessage)
+      signal?.removeEventListener('abort', onAbort)
+    }
+
+    if (signal?.aborted) {
+      onAbort()
+      return
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+    w.addEventListener('message', onMessage)
+
+    onProgress(t('loadModel'), null)
+    const payload: TranscribeWorkerIn = {
+      type: 'run',
+      id,
+      samples: copy,
+      modelUrl: modelUrl(),
+      forceCpu: preferCpu,
+    }
+    w.postMessage(payload, [copy.buffer])
+  })
+}
+
+async function transcribeOnMain(
+  samples: Float32Array,
+  onProgress: (label: string, ratio: number | null) => void,
+): Promise<RawNote[]> {
+  const result = await transcribeSamples(
+    samples,
+    modelUrl(),
+    (phase, ratio) => onProgress(phaseLabel(phase), ratio),
+    { forceCpu: preferCpu },
+  )
+  if (result.backend === 'cpu') preferCpu = true
+  return result.notes
 }
 
 export async function transcribeAudio(
   buffer: AudioBuffer,
   onProgress: (label: string, ratio: number | null) => void,
+  signal?: AbortSignal,
 ): Promise<RawNote[]> {
-  onProgress(t('loadModel'), null)
   onProgress(t('prepareAudio'), 0.02)
-  const mono = await toModelBuffer(buffer)
-  const { noteFramesToTime, outputToNotesPoly } = await import('@spotify/basic-pitch')
+  const samples = await toMonoSamples(buffer)
+  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
 
-  let basicPitch = await loadModel(forceCpu ? 'cpu' : 'webgl')
+  if (!getWorker()) {
+    return transcribeOnMain(samples, onProgress)
+  }
 
   try {
-    const { frames, onsets } = await runBasicPitch(basicPitch, mono, onProgress)
-    onProgress(t('rebuildScore'), 1)
-    return notesFromFrames(frames, onsets, noteFramesToTime, outputToNotesPoly)
+    return await transcribeInWorker(samples, onProgress, signal)
   } catch (error) {
-    // WebGL often "succeeds" at setBackend, then dies on fragment shaders during evaluateModel.
-    if (forceCpu || modelBackend === 'cpu' || !isLikelyWebGlFailure(error)) throw error
-
-    console.warn('Basic Pitch WebGL failed; retrying on CPU.', error)
-    forceCpu = true
-    modelPromise = null
-    modelBackend = null
-    onProgress(t('loadModel'), null)
-    basicPitch = await loadModel('cpu')
-    const { frames, onsets } = await runBasicPitch(basicPitch, mono, onProgress)
-    onProgress(t('rebuildScore'), 1)
-    return notesFromFrames(frames, onsets, noteFramesToTime, outputToNotesPoly)
+    if (error instanceof DOMException && error.name === 'AbortError') throw error
+    if (error instanceof Error && error.message === 'WORKER_UNAVAILABLE') {
+      return transcribeOnMain(samples, onProgress)
+    }
+    // Real model/transcription failure — do not redo on the main thread.
+    throw error
   }
 }
