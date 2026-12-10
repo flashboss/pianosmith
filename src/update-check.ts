@@ -3,10 +3,8 @@ import { t } from './i18n'
 const GITHUB_REPO = 'flashboss/pianosmith'
 const RELEASES_URL = `https://github.com/${GITHUB_REPO}/releases`
 const CACHE_KEY = 'pianosmith.updateCheck.v2'
-/** Session-only: hide after click until the tab/window is gone. Never permanent. */
-const DISMISS_KEY = 'pianosmith.updateDismissed.session'
-/** Legacy permanent key from an earlier build — always cleared. */
-const LEGACY_DISMISS_KEY = 'pianosmith.updateDismissed'
+/** Cleared on startup — older builds wrongly hid the button after download click. */
+const LEGACY_DISMISS_KEYS = ['pianosmith.updateDismissed', 'pianosmith.updateDismissed.session']
 const CACHE_MS = 6 * 60 * 60 * 1000
 
 const ASSET_PATTERNS: Record<string, RegExp[]> = {
@@ -152,39 +150,23 @@ function findAssetForOs(assets: GithubAsset[], os: string): GithubAsset | null {
 }
 
 function clearLegacyDismiss(): void {
-  try {
-    localStorage.removeItem(LEGACY_DISMISS_KEY)
-  } catch {
-    /* ignore */
+  for (const key of LEGACY_DISMISS_KEYS) {
+    try {
+      localStorage.removeItem(key)
+    } catch {
+      /* ignore */
+    }
+    try {
+      sessionStorage.removeItem(key)
+    } catch {
+      /* ignore */
+    }
   }
 }
 
-function readDismissedVersion(): string {
-  try {
-    return String(sessionStorage.getItem(DISMISS_KEY) || '').trim()
-  } catch {
-    return ''
-  }
-}
-
-function dismissVersion(version: string): void {
-  try {
-    sessionStorage.setItem(DISMISS_KEY, version.replace(/^v/i, ''))
-  } catch {
-    /* ignore */
-  }
-}
-
-/**
- * Show when GitHub is newer than this running build.
- * A click only hides for the current browser session — if the user never
- * installs, the button comes back on the next launch instead of vanishing forever.
- */
+/** Show only while the running build is older than GitHub latest (hides after install). */
 function shouldShowUpdate(latest: string): boolean {
-  if (!isNewerVersion(latest, APP_VERSION)) return false
-  const dismissed = readDismissedVersion()
-  if (dismissed && !isNewerVersion(latest, dismissed)) return false
-  return true
+  return isNewerVersion(latest, APP_VERSION)
 }
 
 function readCache(): CachedUpdate | null {
@@ -232,11 +214,7 @@ function applyUpdateUi(latest: string, href: string): void {
     el.setAttribute('aria-label', aria)
     el.hidden = false
     el.removeAttribute('data-i18n')
-    el.onclick = () => {
-      // Hide after the user starts the download; reappears only for a newer tag.
-      dismissVersion(latest)
-      hideUpdateUi()
-    }
+    el.onclick = null
   }
 }
 

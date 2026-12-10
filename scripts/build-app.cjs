@@ -600,11 +600,64 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 ${focusJxa}
 """#
 
+    private var openBrowserGeneration = 0
+
+    private let browserBundleNames: [String: String] = [
+        "ai.perplexity.comet": "Comet",
+        "com.google.Chrome": "Google Chrome",
+        "com.google.Chrome.canary": "Google Chrome Canary",
+        "org.chromium.Chromium": "Chromium",
+        "com.microsoft.edgemac": "Microsoft Edge",
+        "com.brave.Browser": "Brave Browser",
+        "company.thebrowser.Browser": "Arc",
+        "com.operasoftware.Opera": "Opera",
+        "com.operasoftware.OperaGX": "Opera GX",
+        "com.vivaldi.Vivaldi": "Vivaldi",
+        "com.kagi.kagimacOS": "Orion",
+        "com.apple.Safari": "Safari",
+        "org.mozilla.firefox": "Firefox",
+        "org.mozilla.firefoxdeveloperedition": "Firefox Developer Edition",
+    ]
+
+    private func browserName(forBundleId bid: String?) -> String? {
+        guard let bid, !bid.isEmpty else { return nil }
+        if let mapped = browserBundleNames[bid] { return mapped }
+        for (key, name) in browserBundleNames where bid.caseInsensitiveCompare(key) == .orderedSame {
+            return name
+        }
+        return nil
+    }
+
+    private func defaultBrowserAppName() -> String? {
+        guard let probe = URL(string: "https://example.com"),
+              let appURL = NSWorkspace.shared.urlForApplication(toOpen: probe) else { return nil }
+        let bid = Bundle(url: appURL)?.bundleIdentifier
+        if let name = browserName(forBundleId: bid) { return name }
+        return appURL.deletingPathExtension().lastPathComponent
+    }
+
+    private func runningKnownBrowserNames() -> [String] {
+        var names: [String] = []
+        var seen = Set<String>()
+        if let preferred = defaultBrowserAppName(), seen.insert(preferred).inserted {
+            names.append(preferred)
+        }
+        for app in NSWorkspace.shared.runningApplications {
+            let name = browserName(forBundleId: app.bundleIdentifier)
+                ?? app.localizedName
+            guard let name, browserBundleNames.values.contains(name) || name == "Comet" || name == "Dia" else { continue }
+            if seen.insert(name).inserted { names.append(name) }
+        }
+        return names
+    }
+
     /// Focus an existing tab for the local UI; return true when found.
     private func focusExistingBrowser(at target: String) -> Bool {
+        let preferred = defaultBrowserAppName() ?? ""
+        let running = runningKnownBrowserNames().joined(separator: "|")
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        task.arguments = ["-l", "JavaScript", "-e", Self.focusJXA, target]
+        task.arguments = ["-l", "JavaScript", "-e", Self.focusJXA, target, preferred, running]
         let pipe = Pipe()
         task.standardOutput = pipe
         task.standardError = FileHandle.nullDevice
@@ -628,43 +681,55 @@ ${focusJxa}
         return listeningPort
     }
 
-    /// Focus a tab for the live PianoSmith port. Optionally open a new window.
+    private func createBrowserTab(port: Int) {
+        guard let url = URL(string: "http://127.0.0.1:\\(port)/") else { return }
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = true
+        NSWorkspace.shared.open(url, configuration: config)
+        listeningPort = port
+    }
+
+    /// Focus a tab for the live PianoSmith port. Optionally open a new tab/window.
     func openBrowser(port: Int? = nil, allowCreate: Bool = true) {
+        openBrowserGeneration += 1
+        let generation = openBrowserGeneration
         var ports: [Int] = []
         if let live = findPianoSmithPort(from: preferredPort) { ports.append(live) }
         if let port, !ports.contains(port) { ports.append(port) }
         if let listening = listeningPort, !ports.contains(listening) { ports.append(listening) }
         if ports.isEmpty { ports.append(preferredPort) }
+        let portList = ports
 
-        // Broad scan first (covers port bumps + localhost vs 127.0.0.1).
-        if focusExistingBrowser(at: "scan:5173") {
-            if let live = findPianoSmithPort(from: 5173) { listeningPort = live }
-            else if let first = ports.first { listeningPort = first }
-            return
-        }
-        for p in ports where p != 5173 {
-            if focusExistingBrowser(at: "scan:\\(p)") {
-                listeningPort = p
-                return
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self else { return }
+            var focusedPort: Int? = nil
+            // Only the live PianoSmith port(s) — a broad 5173.. scan also hits other apps.
+            for p in portList {
+                let targets = [
+                    "http://127.0.0.1:\\(p)/",
+                    "http://localhost:\\(p)/",
+                    "scan:\\(p)",
+                ]
+                var hit = false
+                for target in targets {
+                    if self.focusExistingBrowser(at: target) {
+                        focusedPort = p
+                        hit = true
+                        break
+                    }
+                }
+                if hit { break }
             }
-        }
-        for p in ports {
-            let targets = [
-                "http://127.0.0.1:\\(p)/",
-                "http://localhost:\\(p)/",
-            ]
-            for target in targets {
-                if focusExistingBrowser(at: target) {
-                    listeningPort = p
+
+            DispatchQueue.main.async {
+                guard generation == self.openBrowserGeneration else { return }
+                if let focusedPort {
+                    self.listeningPort = focusedPort
                     return
                 }
+                guard allowCreate else { return }
+                self.createBrowserTab(port: portList[0])
             }
-        }
-        guard allowCreate else { return }
-        let p = ports[0]
-        if let url = URL(string: "http://127.0.0.1:\\(p)/") {
-            NSWorkspace.shared.open(url)
-            listeningPort = p
         }
     }
 
@@ -763,14 +828,8 @@ ${focusJxa}
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        // Dock click: focus an existing PianoSmith tab when possible; otherwise open one.
-        // (allowCreate:false left the Dock dead after closing all browser windows, and also
-        // when macOS Automation permission blocked JXA tab lookup.)
-        if let port = resolveLivePort() {
-            openBrowser(port: port, allowCreate: true)
-        } else {
-            openBrowser(port: preferredPort, allowCreate: true)
-        }
+        // Dock click: focus the existing PianoSmith browser tab; if none, open a new one.
+        openBrowser(port: resolveLivePort() ?? preferredPort, allowCreate: true)
         return false
     }
 
@@ -1064,6 +1123,8 @@ function createMacApp(binaryPath) {
   <key>LSMinimumSystemVersion</key><string>10.15</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>LSApplicationCategoryType</key><string>public.app-category.music</string>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>PianoSmith focuses your existing browser tab when you click the Dock icon, or opens one if needed.</string>
 </dict>
 </plist>
 `

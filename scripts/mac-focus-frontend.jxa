@@ -2,28 +2,47 @@
  * JXA: focus an existing browser tab for the PianoSmith local UI.
  * Usage:
  *   osascript -l JavaScript scripts/mac-focus-frontend.jxa "http://127.0.0.1:5173/"
- *   osascript -l JavaScript scripts/mac-focus-frontend.jxa "scan:5173"
+ *   osascript -l JavaScript scripts/mac-focus-frontend.jxa "scan:5173" "Comet" "Comet|Safari"
+ * argv[0] = url or scan:<port>
+ * argv[1] = preferred browser display name (default browser)
+ * argv[2] = pipe-separated running browser names to try (optional filter)
  * Prints "found" or "missing".
  */
 function run(argv) {
   var arg = String(argv[0] || '').trim()
+  var preferred = String(argv[1] || '').trim()
+  var runningFilter = String(argv[2] || '')
+    .split('|')
+    .map(function (s) {
+      return String(s || '').trim()
+    })
+    .filter(Boolean)
+
   var browsers = [
+    { name: 'Comet', kind: 'chromium' },
     { name: 'Google Chrome', kind: 'chromium' },
     { name: 'Google Chrome Canary', kind: 'chromium' },
     { name: 'Chromium', kind: 'chromium' },
     { name: 'Microsoft Edge', kind: 'chromium' },
     { name: 'Brave Browser', kind: 'chromium' },
     { name: 'Arc', kind: 'chromium' },
-    { name: 'Comet', kind: 'chromium' },
     { name: 'Dia', kind: 'chromium' },
     { name: 'Vivaldi', kind: 'chromium' },
     { name: 'Opera', kind: 'chromium' },
     { name: 'Opera GX', kind: 'chromium' },
     { name: 'Orion', kind: 'chromium' },
+    { name: 'Safari', kind: 'safari' },
     { name: 'Firefox', kind: 'firefox' },
     { name: 'Firefox Developer Edition', kind: 'firefox' },
-    { name: 'Safari', kind: 'safari' },
   ]
+
+  if (preferred) {
+    browsers.sort(function (a, b) {
+      if (a.name === preferred) return -1
+      if (b.name === preferred) return 1
+      return 0
+    })
+  }
 
   var needles = []
   var scan = /^scan:(\d+)$/i.exec(arg)
@@ -55,6 +74,8 @@ function run(argv) {
   function matches(openUrl) {
     var u = String(openUrl || '').toLowerCase()
     if (!u) return false
+    // Desktop UI is always plain http on loopback — skip https://localhost (other apps).
+    if (u.indexOf('http://') !== 0) return false
     for (var n = 0; n < needles.length; n++) {
       if (u.indexOf(String(needles[n]).toLowerCase()) >= 0) return true
     }
@@ -70,11 +91,16 @@ function run(argv) {
     })
     listedOk = true
   } catch (error) {
-    // No Automation permission yet — still try each browser app directly.
     listedOk = false
   }
 
   function isRunning(appName) {
+    if (runningFilter.length) {
+      for (var f = 0; f < runningFilter.length; f++) {
+        if (runningFilter[f] === appName) return true
+      }
+      return false
+    }
     if (!listedOk) return true
     for (var r = 0; r < running.length; r++) {
       if (running[r] === appName) return true
@@ -86,7 +112,7 @@ function run(argv) {
     try {
       if (kind === 'safari') win.currentTab = tab
       else if (kind === 'firefox') {
-        // Firefox JXA support is limited; activating the window is best-effort.
+        // Firefox JXA URL/tab APIs are unreliable; activating the window is best-effort.
       } else {
         win.activeTabIndex = tabIndex + 1
       }
