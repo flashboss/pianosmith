@@ -231,39 +231,50 @@ function finderIconLooksValid(targetPath) {
   return resourceForkBytes(targetPath) > 10_000 && hasCustomFinderIconBit(targetPath)
 }
 
-/**
- * Prefer an existing .icns (AppIcon.icns). PNG→icns via iconutil is best-effort only.
- */
-function resolveFinderIconSource(imagePath) {
+/** Stable copy outside build/ so cleanup cannot race with NSImage loading. */
+function copyIconToTemp(imagePath, label) {
   if (!imagePath || !fs.existsSync(imagePath)) return null
-  if (/\.icns$/i.test(imagePath)) return imagePath
-  return imagePath
+  const ext = path.extname(imagePath) || '.icns'
+  const dest = path.join(
+    require('os').tmpdir(),
+    `pianosmith-finder-icon-${label || 'x'}-${process.pid}${ext}`,
+  )
+  try {
+    fs.copyFileSync(imagePath, dest)
+    return dest
+  } catch {
+    return null
+  }
 }
 
-function applyFinderIconWithSwift(iconPath, targetPath) {
+function applyFinderIconWithSwift(iconPath, targetPath, { clearFirst = false } = {}) {
   const swift = `
 import AppKit
 let imgPath = CommandLine.arguments[1]
 let filePath = CommandLine.arguments[2]
+let clearFirst = CommandLine.arguments.count > 3 && CommandLine.arguments[3] == "clear"
 guard let image = NSImage(contentsOfFile: imgPath) else {
   fputs("FAIL_LOAD\\n", stderr)
   exit(2)
 }
-_ = NSWorkspace.shared.setIcon(nil, forFile: filePath, options: [])
+if clearFirst {
+  _ = NSWorkspace.shared.setIcon(nil, forFile: filePath, options: [])
+}
 let ok = NSWorkspace.shared.setIcon(image, forFile: filePath, options: [])
 print(ok ? "OK" : "FAIL_SET")
 exit(ok ? 0 : 3)
 `
-  const swiftFile = path.join(BUILD_DIR, `_seticon_${process.pid}.swift`)
-  const binFile = path.join(BUILD_DIR, `_seticon_${process.pid}`)
+  const tmp = require('os').tmpdir()
+  const swiftFile = path.join(tmp, `pianosmith-seticon-${process.pid}.swift`)
+  const binFile = path.join(tmp, `pianosmith-seticon-${process.pid}`)
   try {
-    fs.mkdirSync(BUILD_DIR, { recursive: true })
     fs.writeFileSync(swiftFile, swift)
     const compile = spawnSync('swiftc', ['-O', '-framework', 'AppKit', '-o', binFile, swiftFile], {
       encoding: 'utf8',
     })
     if (compile.status !== 0) return false
-    const run = spawnSync(binFile, [iconPath, targetPath], { encoding: 'utf8' })
+    const args = clearFirst ? [iconPath, targetPath, 'clear'] : [iconPath, targetPath]
+    const run = spawnSync(binFile, args, { encoding: 'utf8' })
     return String(run.stdout || '').trim() === 'OK'
   } finally {
     try {
@@ -285,19 +296,25 @@ exit(ok ? 0 : 3)
  * Note: GitHub / browsers strip xattrs on download, so release .pkg files often look
  * generic after download; local build/ copies keep the stamped icon.
  */
-function setFinderIcon(targetPath, imagePath) {
+function setFinderIcon(targetPath, imagePath, options = {}) {
   if (process.platform !== 'darwin' || !fs.existsSync(targetPath) || !fs.existsSync(imagePath)) {
     return false
   }
 
-  const iconPath = resolveFinderIconSource(imagePath)
-  if (!iconPath) return false
+  const isPkg = /\.pkg$/i.test(targetPath)
+  // Clearing first is useful for .app refresh; on freshly built .pkg it often leaves a
+  // ~286-byte stub that Finder treats as "no icon".
+  const clearFirst = options.clearFirst ?? !isPkg
+  const tempIcon = copyIconToTemp(imagePath, isPkg ? 'pkg' : 'app')
+  const iconPath = tempIcon || imagePath
   const target = escapeAppleScriptString(targetPath)
 
   const tryStamp = () => {
-    // Swift first: more reliable on .pkg than the AppleScript bridge.
-    if (applyFinderIconWithSwift(iconPath, targetPath)) return true
+    if (applyFinderIconWithSwift(iconPath, targetPath, { clearFirst })) return true
     const img = escapeAppleScriptString(iconPath)
+    const clearLine = clearFirst
+      ? `current application's NSWorkspace's sharedWorkspace()'s setIcon:(missing value) forFile:"${target}" options:0\n`
+      : ''
     const script = `
 use framework "AppKit"
 use framework "Foundation"
@@ -305,8 +322,7 @@ set img to current application's NSImage's alloc()'s initWithContentsOfFile:"${i
 if img is missing value then
   return "FAIL_LOAD"
 end if
-current application's NSWorkspace's sharedWorkspace()'s setIcon:(missing value) forFile:"${target}" options:0
-set ok to current application's NSWorkspace's sharedWorkspace()'s setIcon:img forFile:"${target}" options:0
+${clearLine}set ok to current application's NSWorkspace's sharedWorkspace()'s setIcon:img forFile:"${target}" options:0
 if (ok as boolean) then
   return "OK"
 end if
@@ -316,20 +332,43 @@ return "FAIL_SET"
     return String(result.stdout || '').trim() === 'OK'
   }
 
-  for (let attempt = 0; attempt < 2; attempt++) {
-    if (!tryStamp()) continue
-    spawnSync('SetFile', ['-a', 'C', targetPath], { stdio: 'ignore' })
-    spawnSync('touch', [targetPath])
-    spawnSync(
-      'osascript',
-      ['-e', `tell application "Finder" to update (POSIX file "${target}" as alias)`],
-      { stdio: 'ignore' },
-    )
-    // Brief settle — Finder/xattr can lag on large .pkg files.
-    spawnSync('sleep', ['0.3'])
-    if (finderIconLooksValid(targetPath)) return true
+  try {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (attempt > 0) spawnSync('sleep', [String(0.5 * attempt)])
+      if (!tryStamp()) continue
+      spawnSync('SetFile', ['-a', 'C', targetPath], { stdio: 'ignore' })
+      spawnSync('touch', [targetPath])
+      spawnSync('sleep', ['0.4'])
+      if (finderIconLooksValid(targetPath)) return true
+    }
+    return finderIconLooksValid(targetPath)
+  } finally {
+    if (tempIcon) {
+      try {
+        fs.unlinkSync(tempIcon)
+      } catch {
+        /* ignore */
+      }
+    }
   }
-  return finderIconLooksValid(targetPath)
+}
+
+/** Re-stamp every mac .pkg in build/ using a stable AppIcon/PNG source. */
+function stampAllMacPkgFinderIcons(iconSource) {
+  if (process.platform !== 'darwin' || !iconSource || !fs.existsSync(iconSource)) return
+  for (const name of fs.readdirSync(BUILD_DIR)) {
+    if (!/^PianoSmith-.*-mac-.*\.pkg$/i.test(name)) continue
+    const pkgPath = path.join(BUILD_DIR, name)
+    if (finderIconLooksValid(pkgPath)) {
+      console.log(`✅ Finder icon already ok on ${name}`)
+      continue
+    }
+    if (setFinderIcon(pkgPath, iconSource, { clearFirst: false })) {
+      console.log(`✅ Finder icon on ${name}`)
+    } else {
+      console.log(`⚠️  Could not stamp Finder icon on ${name}`)
+    }
+  }
 }
 
 function writeBashMacLauncher(launcherPath) {
@@ -1076,14 +1115,10 @@ ${backgroundXml}  <welcome file="welcome.html" mime-type="text/html"/>
     { stdio: 'inherit' },
   )
 
-  const iconSource = fs.existsSync(appIcns) ? appIcns : png
-  if (iconSource && setFinderIcon(pkgPath, iconSource)) {
-    console.log(`✅ Finder icon on ${pkgName}`)
-  } else {
-    console.log(
-      `⚠️  Could not stamp Finder icon on ${pkgName} (Installer UI is still branded; .app icon installs correctly)`,
-    )
-  }
+  // Keep a stable icon copy before deleting pkgRoot (AppIcon.icns lives there).
+  const stableIcon =
+    copyIconToTemp(fs.existsSync(appIcns) ? appIcns : png, `mac-${arch}`) ||
+    (fs.existsSync(appIcns) ? appIcns : png)
 
   fs.rmSync(pkgRoot, { recursive: true, force: true })
   fs.rmSync(scriptsDir, { recursive: true, force: true })
@@ -1095,6 +1130,24 @@ ${backgroundXml}  <welcome file="welcome.html" mime-type="text/html"/>
   } catch {
     /* ignore */
   }
+
+  // Stamp after productbuild + cleanup; large pkgs need a moment before xattrs stick.
+  spawnSync('sleep', ['1'])
+  if (stableIcon && setFinderIcon(pkgPath, stableIcon, { clearFirst: false })) {
+    console.log(`✅ Finder icon on ${pkgName}`)
+  } else {
+    console.log(
+      `⚠️  Could not stamp Finder icon on ${pkgName} (Installer UI is still branded; .app icon installs correctly)`,
+    )
+  }
+  if (stableIcon && stableIcon.includes('pianosmith-finder-icon-')) {
+    try {
+      fs.unlinkSync(stableIcon)
+    } catch {
+      /* ignore */
+    }
+  }
+
   console.log(`✅ ${pkgName}`)
   return pkgPath
 }
@@ -1619,6 +1672,10 @@ async function main() {
       const app = createMacApp(macArm.full)
       createMacPkg(app, 'arm64')
     }
+    // Final pass: both pkgs, using the last built .app icon or the source PNG.
+    const appIcns = path.join(BUILD_DIR, APP_BUNDLE, 'Contents', 'Resources', 'AppIcon.icns')
+    const iconSource = fs.existsSync(appIcns) ? appIcns : resolveIconPng()
+    stampAllMacPkgFinderIcons(iconSource)
   }
 
   if (linux) {
