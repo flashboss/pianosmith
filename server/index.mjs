@@ -9,11 +9,19 @@ import { fileURLToPath } from 'node:url'
 import { handleLibraryBridge } from './library-bridge.mjs'
 import { handleMidiBridge } from './midi-bridge.mjs'
 
-const moduleRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-/** Packaged desktop builds set PIANOSMITH_ROOT; otherwise the repo / snapshot root. */
-const root = process.env.PIANOSMITH_ROOT
-  ? path.resolve(process.env.PIANOSMITH_ROOT)
-  : moduleRoot
+function resolveModuleRoot() {
+  // Packaged desktop builds set this before requiring the CJS bundle (import.meta is empty there).
+  if (process.env.PIANOSMITH_ROOT) return path.resolve(process.env.PIANOSMITH_ROOT)
+  try {
+    // eslint-disable-next-line no-undef
+    if (typeof __filename !== 'undefined') return path.resolve(path.dirname(__filename), '..')
+  } catch {
+    /* ignore */
+  }
+  return path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+}
+/** Repo root, or pkg snapshot root when PIANOSMITH_ROOT is set. */
+const root = resolveModuleRoot()
 const prod = process.env.NODE_ENV === 'production'
 /** Preferred listen port; if busy by something else we walk upward. */
 const PREFERRED_PORT = Number(process.env.PORT || 5173)
@@ -675,14 +683,6 @@ const server = http.createServer(async (req, res) => {
 })
 
 let vite
-if (!prod) {
-  const { createServer } = await import('vite')
-  vite = await createServer({
-    root,
-    server: { middlewareMode: true, host: true },
-    appType: 'spa',
-  })
-}
 
 /** TCP connect probe — macOS often lets IPv4 and IPv6 both bind the same port number. */
 function canConnect(host, port, timeoutMs = 350) {
@@ -782,12 +782,32 @@ async function startListening() {
   throw new Error(`No free port found from ${preferred} to ${preferred + PORT_TRIES - 1}`)
 }
 
-listeningPort = await startListening()
-console.log(`PianoSmith  http://localhost:${listeningPort}`)
-for (const entries of Object.values(os.networkInterfaces())) {
-  for (const entry of entries || []) {
-    if (entry.family === 'IPv4' && !entry.internal) {
-      console.log(`             http://${entry.address}:${listeningPort}`)
+async function main() {
+  if (!prod) {
+    const { createServer } = await import('vite')
+    vite = await createServer({
+      root,
+      server: { middlewareMode: true, host: true },
+      appType: 'spa',
+    })
+  }
+
+  listeningPort = await startListening()
+  console.log(`PianoSmith  http://localhost:${listeningPort}`)
+  try {
+    for (const entries of Object.values(os.networkInterfaces() || {})) {
+      for (const entry of entries || []) {
+        if (entry.family === 'IPv4' && !entry.internal) {
+          console.log(`             http://${entry.address}:${listeningPort}`)
+        }
+      }
     }
+  } catch {
+    /* some sandboxes / restricted environments omit network interface APIs */
   }
 }
+
+main().catch((error) => {
+  console.error(error)
+  process.exit(1)
+})

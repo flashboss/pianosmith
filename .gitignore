@@ -2,8 +2,10 @@ node_modules
 dist
 build
 tizen-app
+desktop/server.bundle.js
 .env
 .env.local
+
 yt-cookies.txt
 yt-cookies.b64
 *.cookies.txt

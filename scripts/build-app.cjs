@@ -48,7 +48,13 @@ function ensureDist() {
   }
 }
 
+function bundleDesktopServer() {
+  console.log('Bundling production server for pkg (CJS)…')
+  execSync('node scripts/bundle-desktop-server.cjs', { cwd: ROOT, stdio: 'inherit' })
+}
+
 function runPkg() {
+  bundleDesktopServer()
   console.log('Creating executables (macOS arm64/x64, Linux x64, Windows x64)…')
   execSync(
     'npx pkg . --targets node18-macos-arm64,node18-macos-x64,node18-linux-x64,node18-win-x64 --out-path build',
@@ -148,22 +154,95 @@ function makeMacIcon(resourcesPath) {
   return true
 }
 
-/** Attach a Finder icon to the .pkg (local builds). GitHub downloads usually strip xattrs. */
-function setFinderIcon(targetPath, icnsOrPngPath) {
-  if (process.platform !== 'darwin' || !fs.existsSync(targetPath) || !fs.existsSync(icnsOrPngPath)) {
+function escapeAppleScriptString(value) {
+  return String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+}
+
+function resourceForkBytes(targetPath) {
+  const result = spawnSync('xattr', ['-px', 'com.apple.ResourceFork', targetPath], {
+    encoding: 'utf8',
+    maxBuffer: 20 * 1024 * 1024,
+  })
+  if (result.status !== 0) return 0
+  // Hex dump: two chars per byte, plus whitespace/newlines.
+  const hex = String(result.stdout || '').replace(/\s+/g, '')
+  return Math.floor(hex.length / 2)
+}
+
+/**
+ * Attach a custom Finder icon (resource fork). osascript's exit code is always 0 —
+ * we must check the script result and verify the resource fork was written.
+ * Note: GitHub / most browsers strip xattrs on download, so release .pkg files may
+ * still look generic online; the installed .app keeps AppIcon.icns either way.
+ */
+function setFinderIcon(targetPath, imagePath) {
+  if (process.platform !== 'darwin' || !fs.existsSync(targetPath) || !fs.existsSync(imagePath)) {
     return false
   }
+
+  const img = escapeAppleScriptString(imagePath)
+  const target = escapeAppleScriptString(targetPath)
   const script = `
 use framework "AppKit"
 use framework "Foundation"
-set img to current application's NSImage's alloc()'s initWithContentsOfFile:"${icnsOrPngPath.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"
-if img is missing value then return 1
-set ok to current application's NSWorkspace's sharedWorkspace()'s setIcon:img forFile:"${targetPath.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}" options:0
-if ok as boolean then return 0
-return 1
+set img to current application's NSImage's alloc()'s initWithContentsOfFile:"${img}"
+if img is missing value then
+  return "FAIL_LOAD"
+end if
+set ok to current application's NSWorkspace's sharedWorkspace()'s setIcon:img forFile:"${target}" options:0
+if (ok as boolean) then
+  return "OK"
+end if
+return "FAIL_SET"
 `
   const result = spawnSync('osascript', ['-e', script], { encoding: 'utf8' })
-  return result.status === 0
+  const out = String(result.stdout || '').trim()
+  if (out !== 'OK') {
+    // Fallback: Swift (more reliable than AppleScript bridge for some package files).
+    const swift = `
+import AppKit
+let imgPath = CommandLine.arguments[1]
+let filePath = CommandLine.arguments[2]
+guard let image = NSImage(contentsOfFile: imgPath) else {
+  fputs("FAIL_LOAD\\n", stderr)
+  exit(2)
+}
+let ok = NSWorkspace.shared.setIcon(image, forFile: filePath, options: [])
+print(ok ? "OK" : "FAIL_SET")
+exit(ok ? 0 : 3)
+`
+    const swiftFile = path.join(BUILD_DIR, `_seticon_${process.pid}.swift`)
+    const binFile = path.join(BUILD_DIR, `_seticon_${process.pid}`)
+    try {
+      fs.mkdirSync(BUILD_DIR, { recursive: true })
+      fs.writeFileSync(swiftFile, swift)
+      const compile = spawnSync('swiftc', ['-O', '-framework', 'AppKit', '-o', binFile, swiftFile], {
+        encoding: 'utf8',
+      })
+      if (compile.status === 0) {
+        const run = spawnSync(binFile, [imagePath, targetPath], { encoding: 'utf8' })
+        if (String(run.stdout || '').trim() !== 'OK') return false
+      } else {
+        return false
+      }
+    } finally {
+      try {
+        fs.unlinkSync(swiftFile)
+      } catch {
+        /* ignore */
+      }
+      try {
+        fs.unlinkSync(binFile)
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+
+  // Give Finder a moment, then confirm icon data landed in the resource fork.
+  spawnSync('touch', [targetPath])
+  const bytes = resourceForkBytes(targetPath)
+  return bytes > 1024
 }
 
 function writeBashMacLauncher(launcherPath) {
@@ -321,7 +400,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.async {
                 guard let port = found else {
                     if process.isRunning { process.terminate() }
-                    self.showAlert("The PianoSmith server did not become ready.\\nSee ~/Library/Logs/PianoSmith/server.log")
+                    var detail = "See ~/Library/Logs/PianoSmith/server.log"
+                    if let logData = try? Data(contentsOf: URL(fileURLWithPath: (NSHomeDirectory() as NSString).appendingPathComponent("Library/Logs/PianoSmith/server.log"))),
+                       let logText = String(data: logData, encoding: .utf8) {
+                        let tail = logText.split(whereSeparator: \\.isNewline).suffix(8).joined(separator: "\\n")
+                        if !tail.isEmpty { detail = tail }
+                    }
+                    self.showAlert("The PianoSmith server did not become ready.\\n\\n\\(detail)")
                     NSApp.terminate(nil)
                     return
                 }
@@ -470,6 +555,7 @@ function createMacApp(binaryPath) {
   <key>CFBundleVersion</key><string>${version}</string>
   <key>LSMinimumSystemVersion</key><string>10.15</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>LSApplicationCategoryType</key><string>public.app-category.music</string>
 </dict>
 </plist>
 `
@@ -477,6 +563,14 @@ function createMacApp(binaryPath) {
   fs.writeFileSync(path.join(contents, 'PkgInfo'), 'APPL????')
   writeEnv(resources)
   writeReadme(resources)
+
+  // Also stamp a Finder custom icon on the .app (Icon\r). Survives pkg install even when
+  // Launch Services is slow to pick up AppIcon.icns.
+  const png = resolveIconPng()
+  if (png && setFinderIcon(appPath, png)) {
+    console.log('✅ Finder icon on PianoSmith.app')
+  }
+
   return appPath
 }
 
@@ -516,10 +610,16 @@ function createMacPkg(appPath, arch) {
 APP_PATH="/Applications/${APP_BUNDLE}"
 if [ -d "$APP_PATH" ]; then
   find "$APP_PATH" -type d -exec chmod 755 {} \\;
-  find "$APP_PATH" -type f ! -name "${APP_NAME}" ! -name "${APP_NAME}_original" -exec chmod 644 {} \\;
+  find "$APP_PATH" -type f ! -name "${APP_NAME}" ! -name "${APP_NAME}_original" ! -name $'Icon\\r' -exec chmod 644 {} \\;
   chmod 755 "$APP_PATH/Contents/MacOS/${APP_NAME}" 2>/dev/null || true
   chmod 755 "$APP_PATH/Contents/MacOS/${APP_NAME}_original" 2>/dev/null || true
-  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP_PATH" >/dev/null 2>&1 || true
+  # Keep the invisible Icon\\r custom-icon file usable by Finder.
+  if [ -f "$APP_PATH/"$'Icon\\r' ]; then
+    chflags hidden "$APP_PATH/"$'Icon\\r' 2>/dev/null || true
+    chmod 644 "$APP_PATH/"$'Icon\\r' 2>/dev/null || true
+  fi
+  LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+  "$LSREGISTER" -f "$APP_PATH" >/dev/null 2>&1 || true
   touch "$APP_PATH" "$APP_PATH/Contents/Info.plist" "$APP_PATH/Contents/Resources/AppIcon.icns" 2>/dev/null || true
 fi
 exit 0
@@ -550,21 +650,89 @@ exit 0
   const componentPlistPath = path.join(BUILD_DIR, `component-${arch}.plist`)
   fs.writeFileSync(componentPlistPath, componentPlist)
 
+  const componentPkg = path.join(BUILD_DIR, `${APP_NAME}-${version}-mac-${arch}-component.pkg`)
+  if (fs.existsSync(componentPkg)) fs.unlinkSync(componentPkg)
   execSync(
-    `pkgbuild --root "${pkgRoot}" --component-plist "${componentPlistPath}" --scripts "${scriptsDir}" --identifier "${BUNDLE_ID}" --version "${version}" --install-location / "${pkgPath}"`,
+    `pkgbuild --root "${pkgRoot}" --component-plist "${componentPlistPath}" --scripts "${scriptsDir}" --identifier "${BUNDLE_ID}" --version "${version}" --install-location / "${componentPkg}"`,
     { stdio: 'inherit' },
   )
 
-  const icns = path.join(appInPkg, 'Contents', 'Resources', 'AppIcon.icns')
-  if (setFinderIcon(pkgPath, icns)) {
+  // productbuild → branded Installer UI (welcome + logo). Final .pkg icon stamped afterwards.
+  const distDir = path.join(BUILD_DIR, `pkgdist-${arch}`)
+  if (fs.existsSync(distDir)) fs.rmSync(distDir, { recursive: true, force: true })
+  fs.mkdirSync(distDir, { recursive: true })
+  const png = resolveIconPng()
+  const welcomeLogo = path.join(distDir, 'logo.png')
+  if (png) {
+    execSync(`sips -z 180 180 "${png}" --out "${welcomeLogo}"`, { stdio: 'pipe' })
+  }
+  fs.writeFileSync(
+    path.join(distDir, 'welcome.html'),
+    `<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8" /><style>
+body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;margin:28px;color:#111}
+h1{font-size:22px;margin:0 0 8px}
+p{font-size:13px;line-height:1.45;margin:0 0 10px;color:#333}
+.logo{width:72px;height:72px;margin-bottom:14px}
+</style></head>
+<body>
+${png ? '<img class="logo" src="logo.png" alt="PianoSmith" />' : ''}
+<h1>PianoSmith ${version}</h1>
+<p>Installs PianoSmith into Applications. After setup, open the app — it starts the local server and opens your browser.</p>
+<p>Requires yt-dlp and ffmpeg on PATH for YouTube / music links. Audio and MIDI files work without them.</p>
+</body></html>
+`,
+  )
+  const hostArch = arch === 'arm64' ? 'arm64' : 'x86_64'
+  const distribution = `<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+  <title>PianoSmith</title>
+  <organization>it.vige</organization>
+  <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
+  <options customize="never" require-scripts="false" hostArchitectures="${hostArch}"/>
+  <welcome file="welcome.html" mime-type="text/html"/>
+  <pkg-ref id="${BUNDLE_ID}"/>
+  <choices-outline>
+    <line choice="default">
+      <line choice="${BUNDLE_ID}"/>
+    </line>
+  </choices-outline>
+  <choice id="default"/>
+  <choice id="${BUNDLE_ID}" visible="false">
+    <pkg-ref id="${BUNDLE_ID}"/>
+  </choice>
+  <pkg-ref id="${BUNDLE_ID}" version="${version}" onConclusion="none">${path.basename(componentPkg)}</pkg-ref>
+</installer-gui-script>
+`
+  const distributionPath = path.join(BUILD_DIR, `distribution-${arch}.xml`)
+  fs.writeFileSync(distributionPath, distribution)
+
+  if (fs.existsSync(pkgPath)) fs.unlinkSync(pkgPath)
+  execSync(
+    `productbuild --distribution "${distributionPath}" --resources "${distDir}" --package-path "${BUILD_DIR}" "${pkgPath}"`,
+    { stdio: 'inherit' },
+  )
+
+  const iconSource = png || path.join(appInPkg, 'Contents', 'Resources', 'AppIcon.icns')
+  if (setFinderIcon(pkgPath, iconSource)) {
     console.log(`✅ Finder icon on ${pkgName}`)
   } else {
-    console.log(`⚠️  Could not set Finder icon on ${pkgName} (app icon inside the package is still present)`)
+    console.log(
+      `⚠️  Could not stamp Finder icon on ${pkgName} (Installer UI is still branded; .app icon installs correctly)`,
+    )
   }
 
   fs.rmSync(pkgRoot, { recursive: true, force: true })
   fs.rmSync(scriptsDir, { recursive: true, force: true })
+  fs.rmSync(distDir, { recursive: true, force: true })
   fs.unlinkSync(componentPlistPath)
+  fs.unlinkSync(distributionPath)
+  try {
+    fs.unlinkSync(componentPkg)
+  } catch {
+    /* ignore */
+  }
   console.log(`✅ ${pkgName}`)
   return pkgPath
 }
