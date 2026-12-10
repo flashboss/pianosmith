@@ -1,6 +1,8 @@
 # PianoSmith Windows MSIX
 
-The package contains the `pkg` server (`pianosmith-win-x64.exe`), `PianoSmith.env`, and `README.txt`. `PianoSmith.exe` is the entry point: it starts the server and opens the browser on the listening port (preferred 5173; auto-bumps if busy unless PianoSmith is already running). Windows creates the Start Menu entry from `AppxManifest.xml`.
+The package contains the `pkg` server (`pianosmith-win-x64.exe`), `PianoSmith-Tray.ps1`, optional `PianoSmith-Tray.png`, `PianoSmith.env`, `server-info.json`, and `README.txt`. `PianoSmith.exe` is the entry point: it starts the server (PowerShell cannot CreateProcess under WindowsApps), opens the browser, then runs the tray. Windows creates the Start Menu entry from `AppxManifest.xml`.
+
+Tray menu: **Open in Browser**, **Start with Windows**, **About…**, **Quit PianoSmith**. Port preference is 5173 (auto-bumps if busy unless PianoSmith is already running).
 
 The config file is `PianoSmith.env` rather than `.env`. An extensionless file has no Appx content type, and Windows refuses to install the package. The launcher reads `PianoSmith.env` and passes those variables to the server process.
 

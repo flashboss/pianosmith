@@ -1,9 +1,11 @@
-// MSIX entry point. Starts the packaged PianoSmith server, then opens the browser.
+// MSIX / zip entry point. Starts the packaged PianoSmith server, opens the browser,
+// then runs the system-tray companion (Open / Start with Windows / About / Quit).
 //go:build windows
 
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -24,6 +26,7 @@ const (
 	instanceMutexName = `Local\PianoSmith-Server`
 	defaultHTTPPort   = 5173
 	portTries         = 30
+	trayPs1Name       = "PianoSmith-Tray.ps1"
 )
 
 var envPortRe = regexp.MustCompile(`(?m)^\s*PORT\s*=\s*(\d+)\s*$`)
@@ -197,6 +200,22 @@ func waitForPianoSmith(preferred int, timeout time.Duration) int {
 	return findPianoSmithPort(preferred)
 }
 
+func findListeningPID(port int) int {
+	script := fmt.Sprintf(
+		"$c = Get-NetTCPConnection -LocalPort %d -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1; if ($c) { $c.OwningProcess; exit 0 }; netstat -ano -p tcp 2>$null | ForEach-Object { if ($_ -match 'LISTENING' -and $_ -match ':%d\\s+' -and $_ -match '(\\d+)\\s*$') { $Matches[1]; break } }",
+		port, port,
+	)
+	out, err := exec.Command("powershell.exe", "-NoProfile", "-Command", script).Output()
+	if err != nil {
+		return 0
+	}
+	var pid int
+	if _, err := fmt.Sscanf(strings.TrimSpace(string(out)), "%d", &pid); err != nil || pid <= 0 {
+		return 0
+	}
+	return pid
+}
+
 func findServerExe(dir string) string {
 	for _, name := range []string{
 		"pianosmith-win-x64.exe",
@@ -244,6 +263,31 @@ func openBrowser(url string) {
 	_ = cmd.Start()
 }
 
+func runTray(dir string, env []string) error {
+	ps1 := filepath.Join(dir, trayPs1Name)
+	if _, err := os.Stat(ps1); err != nil {
+		return fmt.Errorf("missing %s in %s", trayPs1Name, dir)
+	}
+	cmd := exec.Command(
+		"powershell.exe",
+		"-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", ps1,
+	)
+	cmd.Dir = dir
+	cmd.Env = env
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	var stderr, stdout bytes.Buffer
+	cmd.Stderr = &stderr
+	cmd.Stdout = &stdout
+	if err := cmd.Run(); err != nil {
+		detail := stderr.String() + stdout.String()
+		if detail != "" {
+			return fmt.Errorf("%w\nSTDERR/STDOUT:\n%s", err, detail)
+		}
+		return err
+	}
+	return nil
+}
+
 func main() {
 	dir, err := packageDir()
 	if err != nil {
@@ -262,41 +306,57 @@ func main() {
 	release, ok := trySingleInstance()
 	if !ok {
 		if port := findPianoSmithPort(preferred); port != 0 {
-			openBrowser(fmt.Sprintf("http://127.0.0.1:%d", port))
+			openBrowser(fmt.Sprintf("http://127.0.0.1:%d/", port))
 		}
 		return
 	}
 	defer release()
 
+	env := os.Environ()
+	env = append(env, "PIANOSMITH_PACKAGE_DIR="+dir)
+
 	var server *exec.Cmd
-	if port := findPianoSmithPort(preferred); port != 0 {
-		openBrowser(fmt.Sprintf("http://127.0.0.1:%d", port))
-		for isPianoSmith(port) {
-			time.Sleep(2 * time.Second)
+	var serverPID int
+	port := findPianoSmithPort(preferred)
+	if port != 0 {
+		serverPID = findListeningPID(port)
+	} else {
+		server, err = startServer(dir, fileEnv, preferred)
+		if err != nil {
+			appendErrorLog("Server process", err.Error())
+			showMsg("PianoSmith", "Could not start server:\n"+err.Error()+
+				"\n\nDetails:\n"+filepath.Join(dataDir(), errLogName))
+			return
 		}
-		return
+		serverPID = server.Process.Pid
+		defer func() {
+			if server != nil && server.Process != nil {
+				_ = server.Process.Kill()
+			}
+		}()
+		port = waitForPianoSmith(preferred, 25*time.Second)
+		if port == 0 {
+			appendErrorLog("Server port", "Timed out waiting for PianoSmith /api/health")
+			showMsg("PianoSmith", "Server started but did not become ready on a free port.")
+			return
+		}
 	}
 
-	server, err = startServer(dir, fileEnv, preferred)
-	if err != nil {
-		appendErrorLog("Server process", err.Error())
-		showMsg("PianoSmith", "Could not start server:\n"+err.Error()+
+	env = append(env, fmt.Sprintf("PIANOSMITH_PORT=%d", port))
+	if serverPID > 0 {
+		env = append(env, fmt.Sprintf("PIANOSMITH_SERVER_PID=%d", serverPID))
+	}
+
+	openBrowser(fmt.Sprintf("http://127.0.0.1:%d/", port))
+
+	if err := runTray(dir, env); err != nil {
+		appendErrorLog("Tray launcher", err.Error())
+		// Tray missing (older zip) — keep the server alive until it exits.
+		if server != nil {
+			_ = server.Wait()
+			return
+		}
+		showMsg("PianoSmith", "Could not start the tray launcher.\n\n"+err.Error()+
 			"\n\nDetails:\n"+filepath.Join(dataDir(), errLogName))
-		return
 	}
-	defer func() {
-		if server != nil && server.Process != nil {
-			_ = server.Process.Kill()
-		}
-	}()
-
-	port := waitForPianoSmith(preferred, 25*time.Second)
-	if port == 0 {
-		appendErrorLog("Server port", "Timed out waiting for PianoSmith /api/health")
-		showMsg("PianoSmith", "Server started but did not become ready on a free port.")
-		return
-	}
-
-	openBrowser(fmt.Sprintf("http://127.0.0.1:%d", port))
-	_ = server.Wait()
 }

@@ -67,6 +67,10 @@ function writeReadme(destDir) {
 
 Start the app — it opens the browser on the port in use (default 5173,
 or the next free port if that one is taken by another app).
+On Windows, a tray icon stays available (Open in Browser, Start with Windows,
+About, Quit). On Linux, the app menu includes “Open in Browser” and session
+autostart; on macOS use the dock / menu bar menus.
+
 Use the LAN address printed in the terminal for TV/phone.
 
 Requires yt-dlp and ffmpeg on PATH for YouTube / music links.
@@ -110,6 +114,53 @@ function ensureWindowsIco(sourcePng) {
     { stdio: 'pipe' },
   )
   return fs.existsSync(ICON_ICO) ? ICON_ICO : null
+}
+
+function writeServerInfo(destDir) {
+  fs.writeFileSync(
+    path.join(destDir, 'server-info.json'),
+    JSON.stringify(
+      {
+        version,
+        buildDate: new Date().toISOString().slice(0, 10),
+        creator: 'Luca Stancapiano',
+        website: 'https://pianosmith.vige.it',
+      },
+      null,
+      2,
+    ),
+  )
+}
+
+/** 32×32 PNG for the Windows NotifyIcon (next to the tray PS1). */
+function ensureWindowsTrayPng() {
+  const dest = path.join(BUILD_DIR, 'PianoSmith-Tray.png')
+  const png = resolveIconPng()
+  if (!png) return null
+  fs.mkdirSync(BUILD_DIR, { recursive: true })
+  try {
+    if (process.platform === 'darwin') {
+      execSync(`sips -z 32 32 "${png}" --out "${dest}"`, { stdio: 'pipe' })
+    } else {
+      execSync(`magick "${png}" -resize 32x32 "${dest}"`, { stdio: 'pipe' })
+    }
+  } catch {
+    return null
+  }
+  return fs.existsSync(dest) ? dest : null
+}
+
+function copyWindowsTrayAssets(destDir) {
+  const ps1Src = path.join(__dirname, 'windows-tray-launcher.ps1')
+  if (!fs.existsSync(ps1Src)) {
+    throw new Error('Missing scripts/windows-tray-launcher.ps1')
+  }
+  fs.copyFileSync(ps1Src, path.join(destDir, 'PianoSmith-Tray.ps1'))
+  const trayPng = ensureWindowsTrayPng()
+  if (trayPng) {
+    fs.copyFileSync(trayPng, path.join(destDir, 'PianoSmith-Tray.png'))
+  }
+  writeServerInfo(destDir)
 }
 
 function makeMacIcon(resourcesPath) {
@@ -322,15 +373,134 @@ fi
 }
 
 function writeSwiftMacLauncher(launcherPath) {
+  // Mirrors myhomegames-server dock / menu bar launcher: About, Open at Login,
+  // status item, localized strings, dock menu, reopen → browser.
   const swiftSource = `import Cocoa
 import Foundation
+import ServiceManagement
 
 class AppDelegate: NSObject, NSApplicationDelegate {
     var serverProcess: Process?
+    var startAtLoginMenuItems: [NSMenuItem] = []
     let preferredPort = 5173
+    private let startAtLoginDefaultsKey = "startAtLogin"
+    private let launchAgentLabel = "${BUNDLE_ID}.login"
+    private(set) var listeningPort: Int?
+
+    private var launchAgentPlistURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/LaunchAgents", isDirectory: true)
+            .appendingPathComponent("\\(launchAgentLabel).plist")
+    }
+
+    private func preferredStartAtLogin() -> Bool {
+        let defaults = UserDefaults.standard
+        if defaults.object(forKey: startAtLoginDefaultsKey) == nil { return true }
+        return defaults.bool(forKey: startAtLoginDefaultsKey)
+    }
+
+    private func setLaunchAgent(enabled: Bool) {
+        let fm = FileManager.default
+        let plistURL = launchAgentPlistURL
+        if enabled {
+            let appPath = Bundle.main.bundlePath
+            let plist: [String: Any] = [
+                "Label": launchAgentLabel,
+                "ProgramArguments": ["/usr/bin/open", "-a", appPath],
+                "RunAtLoad": true,
+            ]
+            do {
+                try fm.createDirectory(at: plistURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+                try data.write(to: plistURL, options: .atomic)
+                let load = Process()
+                load.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+                load.arguments = ["load", "-w", plistURL.path]
+                try? load.run()
+                load.waitUntilExit()
+            } catch {
+                print("Failed to install LaunchAgent: \\(error)")
+            }
+        } else if fm.fileExists(atPath: plistURL.path) {
+            let unload = Process()
+            unload.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+            unload.arguments = ["unload", "-w", plistURL.path]
+            try? unload.run()
+            unload.waitUntilExit()
+            try? fm.removeItem(at: plistURL)
+        }
+    }
+
+    private func applyStartAtLogin(_ enabled: Bool) {
+        UserDefaults.standard.set(enabled, forKey: startAtLoginDefaultsKey)
+        if #available(macOS 13.0, *) {
+            do {
+                if enabled {
+                    if SMAppService.mainApp.status != .enabled {
+                        try SMAppService.mainApp.register()
+                    }
+                } else if SMAppService.mainApp.status == .enabled {
+                    try SMAppService.mainApp.unregister()
+                }
+            } catch {
+                print("SMAppService start-at-login failed (\\(error)); falling back to LaunchAgent")
+                setLaunchAgent(enabled: enabled)
+                refreshStartAtLoginMenuState()
+                return
+            }
+            setLaunchAgent(enabled: false)
+        } else {
+            setLaunchAgent(enabled: enabled)
+        }
+        refreshStartAtLoginMenuState()
+    }
+
+    func refreshStartAtLoginMenuState() {
+        let state: NSControl.StateValue = preferredStartAtLogin() ? .on : .off
+        for item in startAtLoginMenuItems { item.state = state }
+    }
+
+    @objc func toggleStartAtLogin(_ sender: Any?) {
+        applyStartAtLogin(!preferredStartAtLogin())
+    }
+
+    private func beginLoadingDockCue() {
+        NSApp.setActivationPolicy(.regular)
+        NSApp.dockTile.badgeLabel = "…"
+        NSApp.dockTile.display()
+    }
+
+    private func endLoadingDockCue() {
+        NSApp.dockTile.badgeLabel = nil
+        NSApp.dockTile.display()
+        NSApp.setActivationPolicy(.regular)
+        if #available(macOS 14.0, *) {
+            NSApp.activate()
+        } else {
+            NSApp.activate(ignoringOtherApps: true)
+        }
+        _ = NSApp.requestUserAttention(.informationalRequest)
+    }
+
+    func openBrowser(port: Int? = nil) {
+        let p = port ?? listeningPort ?? preferredPort
+        if let url = URL(string: "http://127.0.0.1:\\(p)") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    @objc func openInBrowser(_ sender: Any?) {
+        if let port = listeningPort ?? findPianoSmithPort(from: preferredPort) {
+            listeningPort = port
+            openBrowser(port: port)
+        } else {
+            showAlert(MenuStrings.current.serverNotReady)
+        }
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.setActivationPolicy(.regular)
+        applyStartAtLogin(preferredStartAtLogin())
+        beginLoadingDockCue()
 
         let bundlePath = Bundle.main.bundlePath
         let macosPath = (bundlePath as NSString).appendingPathComponent("Contents/MacOS")
@@ -338,18 +508,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let executablePath = (macosPath as NSString).appendingPathComponent("${APP_NAME}_original")
 
         guard FileManager.default.fileExists(atPath: executablePath) else {
-            showAlert("Could not find server executable:\\n\\(executablePath)")
-            NSApp.terminate(nil)
+            endLoadingDockCue()
+            showAlert(MenuStrings.current.missingExecutable + "\\n" + executablePath)
             return
         }
+        try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executablePath)
 
-        try? FileManager.default.setAttributes(
-            [.posixPermissions: 0o755],
-            ofItemAtPath: executablePath
-        )
-
-        let logDir = (NSHomeDirectory() as NSString)
-            .appendingPathComponent("Library/Logs/PianoSmith")
+        let logDir = (NSHomeDirectory() as NSString).appendingPathComponent("Library/Logs/PianoSmith")
         try? FileManager.default.createDirectory(atPath: logDir, withIntermediateDirectories: true)
         let logPath = (logDir as NSString).appendingPathComponent("server.log")
         FileManager.default.createFile(atPath: logPath, contents: nil)
@@ -380,12 +545,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         do {
             try process.run()
         } catch {
-            showAlert("Could not start the PianoSmith server:\\n\\(error.localizedDescription)")
+            endLoadingDockCue()
+            showAlert(MenuStrings.current.launchFailed + "\\n" + error.localizedDescription)
             NSApp.terminate(nil)
             return
         }
         serverProcess = process
-
         process.terminationHandler = { [weak self] _ in
             DispatchQueue.main.async {
                 if self?.serverProcess === process {
@@ -398,40 +563,68 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             let found = self.waitForPianoSmith(preferred: self.preferredPort, timeoutSeconds: 30)
             DispatchQueue.main.async {
+                self.endLoadingDockCue()
                 guard let port = found else {
                     if process.isRunning { process.terminate() }
-                    var detail = "See ~/Library/Logs/PianoSmith/server.log"
-                    if let logData = try? Data(contentsOf: URL(fileURLWithPath: (NSHomeDirectory() as NSString).appendingPathComponent("Library/Logs/PianoSmith/server.log"))),
+                    var detail = MenuStrings.current.seeLog
+                    let logFile = (NSHomeDirectory() as NSString)
+                        .appendingPathComponent("Library/Logs/PianoSmith/server.log")
+                    if let logData = try? Data(contentsOf: URL(fileURLWithPath: logFile)),
                        let logText = String(data: logData, encoding: .utf8) {
-                        let tail = logText.split(whereSeparator: \\.isNewline).suffix(8).joined(separator: "\\n")
+                        let tail = logText.split(separator: "\\n").suffix(8).joined(separator: "\\n")
                         if !tail.isEmpty { detail = tail }
                     }
-                    self.showAlert("The PianoSmith server did not become ready.\\n\\n\\(detail)")
+                    self.showAlert(MenuStrings.current.serverNotReady + "\\n\\n" + detail)
                     NSApp.terminate(nil)
                     return
                 }
-                NSWorkspace.shared.open(URL(string: "http://127.0.0.1:\\(port)")!)
-                if !process.isRunning {
-                    NSApp.terminate(nil)
-                }
+                self.listeningPort = port
+                self.openBrowser(port: port)
             }
         }
     }
 
-    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        openInBrowser(nil)
+        return true
+    }
+
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        let L = MenuStrings.current
+        let menu = NSMenu()
+        let openItem = NSMenuItem(title: L.openInBrowser, action: #selector(openInBrowser(_:)), keyEquivalent: "")
+        openItem.target = self
+        menu.addItem(openItem)
+        let loginItem = NSMenuItem(title: L.startAtLogin, action: #selector(toggleStartAtLogin(_:)), keyEquivalent: "")
+        loginItem.target = self
+        loginItem.state = preferredStartAtLogin() ? .on : .off
+        menu.addItem(loginItem)
+        menu.addItem(NSMenuItem.separator())
+        let aboutItem = NSMenuItem(title: L.aboutApp, action: #selector(showAbout(_:)), keyEquivalent: "")
+        aboutItem.target = self
+        menu.addItem(aboutItem)
+        return menu
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
         if let process = serverProcess, process.isRunning {
             process.terminate()
-            process.waitUntilExit()
+            let group = DispatchGroup()
+            group.enter()
+            process.terminationHandler = { _ in group.leave() }
+            _ = group.wait(timeout: .now() + 5)
+            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
         }
-        return .terminateNow
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
     }
 
     func waitForPianoSmith(preferred: Int, timeoutSeconds: TimeInterval) -> Int? {
         let deadline = Date().addingTimeInterval(timeoutSeconds)
         while Date() < deadline {
-            if let port = findPianoSmithPort(from: preferred) {
-                return port
-            }
+            if let port = findPianoSmithPort(from: preferred) { return port }
             if let process = serverProcess, !process.isRunning {
                 return findPianoSmithPort(from: preferred)
             }
@@ -469,43 +662,163 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         return ok
     }
 
+    @objc func showAbout(_ sender: Any?) {
+        let L = AboutStrings.current
+        let alert = NSAlert()
+        alert.messageText = "${APP_NAME}"
+        alert.alertStyle = .informational
+        let contentWidth: CGFloat = 420
+        let contentHeight: CGFloat = 140
+        let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: contentWidth, height: contentHeight))
+        textView.isEditable = false
+        textView.isSelectable = true
+        textView.drawsBackground = false
+        textView.isAutomaticLinkDetectionEnabled = true
+        if let url = Bundle.main.url(forResource: "server-info", withExtension: "json"),
+           let data = try? Data(contentsOf: url),
+           let info = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let ver = info["version"] as? String {
+            let attr = NSMutableAttributedString()
+            attr.append(NSAttributedString(string: "\\(L.version) \\(ver)\\n"))
+            if let buildDate = info["buildDate"] as? String {
+                attr.append(NSAttributedString(string: "\\(L.build) \\(buildDate)\\n"))
+            }
+            if let creator = info["creator"] as? String {
+                attr.append(NSAttributedString(string: "\\(L.creator) \\(creator)\\n"))
+            }
+            if let website = info["website"] as? String, let linkURL = URL(string: website) {
+                attr.append(NSAttributedString(string: "\\(L.website) "))
+                let linkStr = NSMutableAttributedString(string: website)
+                linkStr.addAttribute(.link, value: linkURL, range: NSRange(location: 0, length: website.count))
+                attr.append(linkStr)
+            }
+            textView.textStorage?.setAttributedString(attr)
+        } else {
+            textView.string = "\\(L.version) ${version}"
+        }
+        textView.textColor = .labelColor
+        let wrapper = NSView(frame: NSRect(x: 0, y: 0, width: contentWidth, height: contentHeight))
+        wrapper.addSubview(textView)
+        alert.accessoryView = wrapper
+        alert.runModal()
+    }
+
     func showAlert(_ message: String) {
         let alert = NSAlert()
-        alert.messageText = "PianoSmith"
+        alert.messageText = "${APP_NAME}"
         alert.informativeText = message
         alert.alertStyle = .critical
         alert.runModal()
     }
 }
 
+struct AboutStrings {
+    let version: String
+    let build: String
+    let creator: String
+    let website: String
+    static var current: AboutStrings {
+        let pref = Locale.preferredLanguages.first ?? ""
+        return pref.hasPrefix("it") ? .it : .en
+    }
+    static let en = AboutStrings(version: "Version", build: "Build:", creator: "Creator:", website: "Website:")
+    static let it = AboutStrings(version: "Versione", build: "Build:", creator: "Creatore:", website: "Sito web:")
+}
+
+struct MenuStrings {
+    let aboutApp: String
+    let startAtLogin: String
+    let openInBrowser: String
+    let quitApp: String
+    let quit: String
+    let serverNotReady: String
+    let seeLog: String
+    let missingExecutable: String
+    let launchFailed: String
+    static var current: MenuStrings {
+        let pref = Locale.preferredLanguages.first ?? ""
+        return pref.hasPrefix("it") ? .it : .en
+    }
+    static let en = MenuStrings(
+        aboutApp: "About ${APP_NAME}",
+        startAtLogin: "Open at Login",
+        openInBrowser: "Open in Browser",
+        quitApp: "Quit ${APP_NAME}",
+        quit: "Quit",
+        serverNotReady: "The PianoSmith server did not become ready.",
+        seeLog: "See ~/Library/Logs/PianoSmith/server.log",
+        missingExecutable: "Could not find server executable:",
+        launchFailed: "Could not start the PianoSmith server:"
+    )
+    static let it = MenuStrings(
+        aboutApp: "Informazioni su ${APP_NAME}",
+        startAtLogin: "Apri al login",
+        openInBrowser: "Apri nel browser",
+        quitApp: "Esci da ${APP_NAME}",
+        quit: "Esci",
+        serverNotReady: "Il server PianoSmith non è diventato pronto.",
+        seeLog: "Vedi ~/Library/Logs/PianoSmith/server.log",
+        missingExecutable: "Eseguibile del server non trovato:",
+        launchFailed: "Impossibile avviare il server PianoSmith:"
+    )
+}
+
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate
 
-let menubar = NSMenu()
+let menuL = MenuStrings.current
+let mainMenu = NSMenu()
 let appMenuItem = NSMenuItem()
-menubar.addItem(appMenuItem)
-let appMenu = NSMenu()
-appMenu.addItem(
-    withTitle: "Quit PianoSmith",
-    action: #selector(NSApplication.terminate(_:)),
-    keyEquivalent: "q"
-)
+mainMenu.addItem(appMenuItem)
+let appMenu = NSMenu(title: "${APP_NAME}")
 appMenuItem.submenu = appMenu
-app.mainMenu = menubar
+let aboutItem = NSMenuItem(title: menuL.aboutApp, action: #selector(AppDelegate.showAbout(_:)), keyEquivalent: "")
+aboutItem.target = delegate
+appMenu.addItem(aboutItem)
+let openBrowserAppItem = NSMenuItem(title: menuL.openInBrowser, action: #selector(AppDelegate.openInBrowser(_:)), keyEquivalent: "o")
+openBrowserAppItem.keyEquivalentModifierMask = [.command]
+openBrowserAppItem.target = delegate
+appMenu.addItem(openBrowserAppItem)
+let startAtLoginAppItem = NSMenuItem(title: menuL.startAtLogin, action: #selector(AppDelegate.toggleStartAtLogin(_:)), keyEquivalent: "")
+startAtLoginAppItem.target = delegate
+appMenu.addItem(startAtLoginAppItem)
+delegate.startAtLoginMenuItems.append(startAtLoginAppItem)
+appMenu.addItem(NSMenuItem.separator())
+appMenu.addItem(NSMenuItem(title: menuL.quitApp, action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+NSApp.mainMenu = mainMenu
+
+let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+if let button = statusItem.button {
+    button.image = NSImage(systemSymbolName: "pianokeys", accessibilityDescription: "${APP_NAME}")
+        ?? NSImage(systemSymbolName: "music.note", accessibilityDescription: "${APP_NAME}")
+    button.toolTip = "${APP_NAME}"
+}
+let statusMenu = NSMenu()
+let openBrowserStatusItem = NSMenuItem(title: menuL.openInBrowser, action: #selector(AppDelegate.openInBrowser(_:)), keyEquivalent: "")
+openBrowserStatusItem.target = delegate
+statusMenu.addItem(openBrowserStatusItem)
+let startAtLoginStatusItem = NSMenuItem(title: menuL.startAtLogin, action: #selector(AppDelegate.toggleStartAtLogin(_:)), keyEquivalent: "")
+startAtLoginStatusItem.target = delegate
+statusMenu.addItem(startAtLoginStatusItem)
+delegate.startAtLoginMenuItems.append(startAtLoginStatusItem)
+statusMenu.addItem(NSMenuItem.separator())
+statusMenu.addItem(NSMenuItem(title: menuL.quit, action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+statusItem.menu = statusMenu
+delegate.refreshStartAtLoginMenuState()
 
 app.run()
 `
   const swiftPath = path.join(BUILD_DIR, 'pianosmith-wrapper.swift')
   fs.writeFileSync(swiftPath, swiftSource)
   try {
-    execSync(`swiftc -O -framework AppKit -o "${launcherPath}" "${swiftPath}"`, {
-      stdio: 'pipe',
-      cwd: BUILD_DIR,
-    })
+    execSync(
+      `swiftc -O -framework AppKit -framework ServiceManagement -o "${launcherPath}" "${swiftPath}"`,
+      { stdio: 'pipe', cwd: BUILD_DIR },
+    )
     fs.chmodSync(launcherPath, '755')
     fs.unlinkSync(swiftPath)
-    console.log('✅ Swift macOS launcher (starts server, then opens browser)')
+    console.log('✅ Swift macOS launcher (dock menu, login item, browser)')
     return true
   } catch (error) {
     console.log('⚠️  Swift launcher failed, using bash fallback:', error.message)
@@ -563,6 +876,7 @@ function createMacApp(binaryPath) {
   fs.writeFileSync(path.join(contents, 'PkgInfo'), 'APPL????')
   writeEnv(resources)
   writeReadme(resources)
+  writeServerInfo(resources)
 
   // Also stamp a Finder custom icon on the .app (Icon\r). Survives pkg install even when
   // Launch Services is slow to pick up AppIcon.icns.
@@ -831,6 +1145,8 @@ NODE_ENV=production
 `,
   )
   writeReadme(stage)
+  copyWindowsTrayAssets(stage)
+  console.log('✅ Windows tray script + icon shipped')
   const zipName = `${APP_NAME}-${version}-win-x64.zip`
   const zipPath = path.join(BUILD_DIR, zipName)
   if (fs.existsSync(zipPath)) fs.unlinkSync(zipPath)
@@ -839,11 +1155,40 @@ NODE_ENV=production
   console.log(`✅ ${zipName}`)
 }
 
+function writeLinuxOpenHelper(usrBinDir) {
+  const openHelper = `#!/bin/sh
+# Open the local PianoSmith UI (probes /api/health for the live port).
+PREFERRED=5173
+if [ -f /opt/${PKG_NAME}/.env ]; then
+  # shellcheck disable=SC1091
+  set -a
+  . /opt/${PKG_NAME}/.env
+  set +a
+fi
+PREFERRED=\${PORT:-5173}
+p=\$PREFERRED
+end=\$((PREFERRED + 29))
+while [ "\$p" -le "\$end" ]; do
+  if curl -fsS --max-time 1 "http://127.0.0.1:\${p}/api/health" 2>/dev/null | grep -q pianosmith; then
+    (command -v xdg-open >/dev/null && xdg-open "http://127.0.0.1:\${p}/") >/dev/null 2>&1 || true
+    exit 0
+  fi
+  p=\$((p + 1))
+done
+echo "PianoSmith is not running. Start it from the menu or: ${PKG_NAME}" >&2
+exit 1
+`
+  fs.writeFileSync(path.join(usrBinDir, `${PKG_NAME}-open`), openHelper)
+  fs.chmodSync(path.join(usrBinDir, `${PKG_NAME}-open`), '755')
+}
+
 function writeLinuxDesktopAssets(pkgRoot) {
   const png = resolveIconPng()
   const applicationsDir = path.join(pkgRoot, 'usr', 'share', 'applications')
+  const autostartDir = path.join(pkgRoot, 'etc', 'xdg', 'autostart')
   const pixmapsDir = path.join(pkgRoot, 'usr', 'share', 'pixmaps')
   fs.mkdirSync(applicationsDir, { recursive: true })
+  fs.mkdirSync(autostartDir, { recursive: true })
   fs.mkdirSync(pixmapsDir, { recursive: true })
 
   const desktop = `[Desktop Entry]
@@ -855,12 +1200,41 @@ Icon=${PKG_NAME}
 Terminal=false
 Categories=AudioVideo;Audio;Music;Education;
 StartupNotify=false
+Actions=OpenBrowser;
+
+[Desktop Action OpenBrowser]
+Name=Open in Browser
+Exec=${PKG_NAME}-open
 `
   fs.writeFileSync(path.join(applicationsDir, `${PKG_NAME}.desktop`), desktop)
 
+  // Session autostart (user can disable in desktop settings). Same binary as the menu entry.
+  const autostart = `[Desktop Entry]
+Type=Application
+Name=PianoSmith
+Comment=Start PianoSmith with the session
+Exec=${PKG_NAME}
+Icon=${PKG_NAME}
+Terminal=false
+X-GNOME-Autostart-enabled=true
+`
+  fs.writeFileSync(path.join(autostartDir, `${PKG_NAME}.desktop`), autostart)
+
   if (!png) {
     console.log('⚠️  No PNG for Linux icons')
-    return { desktopRel: null, iconRels: [] }
+    return {
+      desktopRel: {
+        cwd: path.relative(process.cwd(), applicationsDir) || '.',
+        src: `${PKG_NAME}.desktop`,
+        dest: '/usr/share/applications/',
+      },
+      autostartRel: {
+        cwd: path.relative(process.cwd(), autostartDir) || '.',
+        src: `${PKG_NAME}.desktop`,
+        dest: '/etc/xdg/autostart/',
+      },
+      iconRels: [],
+    }
   }
 
   const iconSizes = [16, 32, 48, 64, 128, 256, 512]
@@ -886,12 +1260,17 @@ StartupNotify=false
 
   const pixmap = path.join(pixmapsDir, `${PKG_NAME}.png`)
   fs.copyFileSync(path.join(pkgRoot, 'usr', 'share', 'icons', 'hicolor', '256x256', 'apps', `${PKG_NAME}.png`), pixmap)
-  console.log('✅ Linux .desktop + hicolor icons')
+  console.log('✅ Linux .desktop (actions + autostart) + hicolor icons')
   return {
     desktopRel: {
       cwd: path.relative(process.cwd(), applicationsDir) || '.',
       src: `${PKG_NAME}.desktop`,
       dest: '/usr/share/applications/',
+    },
+    autostartRel: {
+      cwd: path.relative(process.cwd(), autostartDir) || '.',
+      src: `${PKG_NAME}.desktop`,
+      dest: '/etc/xdg/autostart/',
     },
     pixmapRel: {
       cwd: path.relative(process.cwd(), pixmapsDir) || '.',
@@ -964,6 +1343,7 @@ fi
 `
   fs.writeFileSync(path.join(usrBinDir, PKG_NAME), wrapper)
   fs.chmodSync(path.join(usrBinDir, PKG_NAME), '755')
+  writeLinuxOpenHelper(usrBinDir)
 
   const linuxScriptsDir = path.join(__dirname, 'linux')
   const systemdUnitSrc = path.join(linuxScriptsDir, 'pianosmith.service')
@@ -1024,6 +1404,7 @@ fi
         fs.mkdirSync(usrBin, { recursive: true })
         fs.writeFileSync(path.join(usrBin, PKG_NAME), wrapper)
         fs.chmodSync(path.join(usrBin, PKG_NAME), '755')
+        writeLinuxOpenHelper(usrBin)
         const unitDestDir = path.join(dataFolderDestination, 'lib', 'systemd', 'system')
         fs.mkdirSync(unitDestDir, { recursive: true })
         fs.copyFileSync(systemdUnitSrc, path.join(unitDestDir, 'pianosmith.service'))
@@ -1032,6 +1413,11 @@ fi
         const shareDest = path.join(dataFolderDestination, 'usr', 'share')
         if (fs.existsSync(shareSrc)) {
           fs.cpSync(shareSrc, shareDest, { recursive: true })
+        }
+        const autostartSrc = path.join(pkgRoot, 'etc', 'xdg', 'autostart')
+        const autostartDest = path.join(dataFolderDestination, 'etc', 'xdg', 'autostart')
+        if (fs.existsSync(autostartSrc)) {
+          fs.cpSync(autostartSrc, autostartDest, { recursive: true })
         }
       },
     })
@@ -1067,6 +1453,7 @@ fi
       { cwd: optDirRel, src: '.env', dest: `/opt/${PKG_NAME}/` },
       { cwd: optDirRel, src: 'README.txt', dest: `/opt/${PKG_NAME}/` },
       { cwd: usrBinDirRel, src: PKG_NAME, dest: '/usr/bin/' },
+      { cwd: usrBinDirRel, src: `${PKG_NAME}-open`, dest: '/usr/bin/' },
       {
         cwd: systemdUnitDirRel,
         src: 'pianosmith.service',
@@ -1074,6 +1461,7 @@ fi
       },
     ]
     if (linuxIcons.desktopRel) rpmFiles.push(linuxIcons.desktopRel)
+    if (linuxIcons.autostartRel) rpmFiles.push(linuxIcons.autostartRel)
     if (linuxIcons.pixmapRel) rpmFiles.push(linuxIcons.pixmapRel)
     for (const rel of linuxIcons.iconRels || []) rpmFiles.push(rel)
 

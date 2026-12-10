@@ -1,6 +1,7 @@
 /**
  * Stage and pack a Windows MSIX for PianoSmith (same flow as myhomegames-server).
- * Entry point: PianoSmith.exe (Go launcher) starts the pkg server and opens the browser.
+ * Entry point: PianoSmith.exe (Go launcher) starts the pkg server, opens the browser,
+ * then runs PianoSmith-Tray.ps1 (Open / Start with Windows / About / Quit).
  * Pack/sign: openappx on macOS/Linux, Windows SDK (makeappx/signtool) on Windows.
  */
 const fs = require('fs')
@@ -165,7 +166,7 @@ function manifestXml(version) {
           EntryPoint="Windows.FullTrustApplication">
           <uap5:StartupTask
             TaskId="PianoSmithServer"
-            Enabled="false"
+            Enabled="true"
             DisplayName="PianoSmith" />
         </uap5:Extension>
       </Extensions>
@@ -183,6 +184,20 @@ function manifestXml(version) {
 function resetLayout() {
   fs.rmSync(LAYOUT_DIR, { recursive: true, force: true })
   fs.mkdirSync(LAYOUT_DIR, { recursive: true })
+}
+
+function ensureTrayPng() {
+  const dest = path.join(BUILD_DIR, 'PianoSmith-Tray.png')
+  if (fs.existsSync(dest)) return dest
+  const source = iconSource()
+  if (!source) return null
+  if (process.platform === 'darwin') {
+    const result = spawnSync('sips', ['-z', '32', '32', source, '--out', dest], { stdio: 'ignore' })
+    if (result.status === 0 && fs.existsSync(dest)) return dest
+  }
+  const magick = spawnSync('magick', [source, '-resize', '32x32', dest], { stdio: 'ignore' })
+  if (magick.status === 0 && fs.existsSync(dest)) return dest
+  return null
 }
 
 function stagePayload(pkgVersion) {
@@ -204,8 +219,9 @@ NODE_ENV=production
     path.join(LAYOUT_DIR, 'README.txt'),
     `PianoSmith ${pkgVersion}
 
-Start PianoSmith from the Start Menu. It opens the browser on the port in use
-(default 5173, or the next free port if that one is taken).
+Start PianoSmith from the Start Menu. It opens the browser and keeps a tray icon
+(Open in Browser, Start with Windows, About, Quit). Default port 5173, or the
+next free port if that one is taken.
 
 Requires yt-dlp and ffmpeg on PATH for YouTube / music links.
 Audio and MIDI files work without them.
@@ -213,6 +229,28 @@ Audio and MIDI files work without them.
 https://github.com/flashboss/pianosmith
 `,
   )
+  fs.writeFileSync(
+    path.join(LAYOUT_DIR, 'server-info.json'),
+    JSON.stringify(
+      {
+        version: pkgVersion,
+        buildDate: new Date().toISOString().slice(0, 10),
+        creator: 'Luca Stancapiano',
+        website: 'https://pianosmith.vige.it',
+      },
+      null,
+      2,
+    ),
+  )
+  const trayPs1 = path.join(ROOT, 'scripts', 'windows-tray-launcher.ps1')
+  if (!fs.existsSync(trayPs1)) {
+    throw new Error('Missing scripts/windows-tray-launcher.ps1')
+  }
+  fs.copyFileSync(trayPs1, path.join(LAYOUT_DIR, 'PianoSmith-Tray.ps1'))
+  const trayPng = ensureTrayPng()
+  if (trayPng) {
+    fs.copyFileSync(trayPng, path.join(LAYOUT_DIR, 'PianoSmith-Tray.png'))
+  }
 }
 
 function markAppContainer(exePath) {
