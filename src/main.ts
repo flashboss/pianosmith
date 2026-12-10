@@ -3295,7 +3295,9 @@ syncSeekControls()
 syncUi()
 registerRemote()
 void refreshLinkServer()
-void ensureLibraryReady().then(() => refreshLibraryButton())
+// Label via data-i18n at init; count ASAP — do not wait on IDB warm-up (slow on Tizen).
+void refreshLibraryButton()
+void ensureLibraryReady()
 
 /** Pull a playable URL out of Android share text (YouTube/Spotify often add a caption). */
 function extractSharedUrl(text: string): string | null {

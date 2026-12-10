@@ -77,7 +77,8 @@ export function linkSourceName(input: string): string {
   return host
 }
 
-const FALLBACK_SERVER = 'https://pianosmith-production.up.railway.app'
+/** Local Node server (`npm run dev` / `npm start`). TV/phone must set Server to the PC LAN URL. */
+const FALLBACK_SERVER = 'http://127.0.0.1:5173'
 
 export function defaultServerOrigin(): string {
   try {
@@ -90,21 +91,10 @@ export function defaultServerOrigin(): string {
   return FALLBACK_SERVER
 }
 
-function isLoopbackHost(value: string): boolean {
-  try {
-    const host = new URL(value).hostname
-    return host === 'localhost' || host === '127.0.0.1' || host === '[::1]'
-  } catch {
-    return /^(https?:\/\/)?(localhost|127\.0\.0\.1|\[::1\])\b/i.test(value.trim())
-  }
-}
-
-/** API base: saved Server field, else the URL used to open the app. */
+/** API base: saved Server field, else the URL used to open the app (or local fallback). */
 export function serverBase(): string {
   const saved = (localStorage.getItem('pianosmith.server') || '').trim().replace(/\/$/, '')
   if (!saved) return defaultServerOrigin()
-  // Ignore a stale localhost saved while using a remote deploy (Railway, LAN IP, …).
-  if (isLoopbackHost(saved) && !isLoopbackHost(defaultServerOrigin())) return defaultServerOrigin()
   return saved
 }
 

@@ -14,7 +14,7 @@
         'Drop an MP3, WAV, or MIDI file, paste a music link, or open the built-in demo. Transcription runs on your device with Spotify Basic Pitch; shared links use a small local helper with yt-dlp.',
       platformsTitle: 'Web, TV, and phone.',
       platformsBody:
-        'Run it in the browser, install the Samsung Tizen widget, or build the Android app. Local audio and MIDI work offline; open the hosted app (or your computer’s address) when you need a web link.',
+        'Run it in the browser, install the Samsung Tizen widget, or build the Android app. Local audio and MIDI work offline; start the app on your computer (`npm run dev`) when you need a web link.',
       newsTitle: 'News',
       newsIntro: 'Product updates as they ship — tap an item for the full story.',
       newsHome: '← Home',
@@ -36,7 +36,7 @@
       midiDocBridgeIntro:
         'Samsung Tizen cannot read a USB MIDI keyboard plugged into the TV. Put the tutorial on the TV (or any display) and send keys from a phone, tablet, or PC that supports Web MIDI.',
       midiDocBridgeServer:
-        'Both devices must use the same Server — your Railway URL, or http://<lan-host>:5173 while the PianoSmith server is running. The server relays notes between them.',
+        'Both devices must use the same Server — http://<lan-host>:5173 while the PianoSmith server is running on your computer. The server relays notes between them.',
       midiDocBridge1:
         'On the display: home → TV, devices, and server → set Server if needed → Display: create code. Keep the four-character code.',
       midiDocBridge2:
@@ -49,7 +49,7 @@
       midiDocTech1: 'Relay API: POST /api/midi/:code for note on/off; GET /api/midi/:code/stream (SSE) on the display.',
       midiDocTech2: 'POST /api/midi/room creates a short-lived room code on the app server.',
       midiDocTech3:
-        'Packaged Tizen defaults Server to the hosted Railway app when the widget has no usable page origin.',
+        'Packaged Tizen defaults Server to http://127.0.0.1:5173 when the widget has no usable page origin — set it to your computer’s LAN address on the TV.',
       midiDocReadme: 'README',
       licenseLine: 'MIT License · © 2026 Luca Stancapiano',
       source: 'Source',
@@ -68,7 +68,7 @@
         'Trascina un MP3, WAV o MIDI, incolla un link musicale o apri la demo integrata. La trascrizione gira sul dispositivo con Spotify Basic Pitch; i link condivisi usano un piccolo helper locale con yt-dlp.',
       platformsTitle: 'Web, TV e telefono.',
       platformsBody:
-        'Usalo nel browser, installa il widget Samsung Tizen o compila l’app Android. Audio e MIDI locali funzionano offline; apri l’app ospitata (o l’indirizzo del computer) quando ti serve un link web.',
+        'Usalo nel browser, installa il widget Samsung Tizen o compila l’app Android. Audio e MIDI locali funzionano offline; avvia l’app sul computer (`npm run dev`) quando ti serve un link web.',
       newsTitle: 'News',
       newsIntro: 'Aggiornamenti del prodotto man mano che arrivano — tocca una voce per il dettaglio.',
       newsHome: '← Home',
@@ -90,7 +90,7 @@
       midiDocBridgeIntro:
         'Samsung Tizen non legge una tastiera MIDI USB collegata alla TV. Metti il tutorial sulla TV (o su un altro schermo) e invia i tasti da telefono, tablet o PC con Web MIDI.',
       midiDocBridgeServer:
-        'Entrambi i dispositivi devono usare lo stesso Server — l’URL Railway, oppure http://<host-lan>:5173 mentre il server PianoSmith è in esecuzione. Il server inoltra le note.',
+        'Entrambi i dispositivi devono usare lo stesso Server — http://<host-lan>:5173 mentre il server PianoSmith è in esecuzione sul computer. Il server inoltra le note.',
       midiDocBridge1:
         'Sul display: home → TV, dispositivi e server → imposta Server se serve → Schermo: crea codice. Annota il codice di quattro caratteri.',
       midiDocBridge2:
@@ -103,7 +103,7 @@
       midiDocTech1: 'API di relay: POST /api/midi/:code per note on/off; GET /api/midi/:code/stream (SSE) sul display.',
       midiDocTech2: 'POST /api/midi/room crea un codice stanza temporaneo sul server dell’app.',
       midiDocTech3:
-        'Il widget Tizen usa di default il Server Railway quando non ha un origin di pagina utilizzabile.',
+        'Il widget Tizen usa di default http://127.0.0.1:5173 quando non ha un origin di pagina utilizzabile — sulla TV imposta l’indirizzo LAN del computer.',
       midiDocReadme: 'README',
       licenseLine: 'Licenza MIT · © 2026 Luca Stancapiano',
       source: 'Sorgente',
@@ -122,7 +122,7 @@
         'Déposez un MP3, WAV ou MIDI, collez un lien musical ou ouvrez la démo intégrée. La transcription tourne sur votre appareil avec Spotify Basic Pitch ; les liens partagés passent par un petit helper local avec yt-dlp.',
       platformsTitle: 'Web, TV et téléphone.',
       platformsBody:
-        'Lancez-le dans le navigateur, installez le widget Samsung Tizen ou compilez l’app Android. Audio et MIDI locaux fonctionnent hors ligne ; ouvrez l’app hébergée (ou l’adresse de l’ordinateur) pour un lien web.',
+        'Lancez-le dans le navigateur, installez le widget Samsung Tizen ou compilez l’app Android. Audio et MIDI locaux fonctionnent hors ligne ; démarrez l’app sur l’ordinateur (`npm run dev`) pour un lien web.',
       newsTitle: 'Actualités',
       newsIntro: 'Mises à jour du produit au fil du temps — touchez un élément pour le détail.',
       newsHome: '← Accueil',
@@ -147,7 +147,7 @@
         'Suelta un MP3, WAV o MIDI, pega un enlace musical o abre la demo integrada. La transcripción corre en tu dispositivo con Spotify Basic Pitch; los enlaces compartidos usan un pequeño helper local con yt-dlp.',
       platformsTitle: 'Web, TV y teléfono.',
       platformsBody:
-        'Úsalo en el navegador, instala el widget Samsung Tizen o compila la app Android. El audio y MIDI locales funcionan sin conexión; abre la app alojada (o la dirección del ordenador) cuando necesites un enlace web.',
+        'Úsalo en el navegador, instala el widget Samsung Tizen o compila la app Android. El audio y MIDI locales funcionan sin conexión; arranca la app en el ordenador (`npm run dev`) cuando necesites un enlace web.',
       newsTitle: 'Novedades',
       newsIntro: 'Actualizaciones del producto a medida que llegan — toca un elemento para el detalle.',
       newsHome: '← Inicio',
@@ -172,7 +172,7 @@
         'Lege eine MP3-, WAV- oder MIDI-Datei ab, füge einen Musiklink ein oder öffne die eingebaute Demo. Die Transkription läuft auf dem Gerät mit Spotify Basic Pitch; geteilte Links nutzen einen kleinen lokalen Helper mit yt-dlp.',
       platformsTitle: 'Web, TV und Telefon.',
       platformsBody:
-        'Im Browser starten, das Samsung-Tizen-Widget installieren oder die Android-App bauen. Lokales Audio und MIDI funktionieren offline; für Weblinks die gehostete App (oder die Adresse des Computers) öffnen.',
+        'Im Browser starten, das Samsung-Tizen-Widget installieren oder die Android-App bauen. Lokales Audio und MIDI funktionieren offline; für Weblinks die App auf dem Computer starten (`npm run dev`).',
       newsTitle: 'Neuigkeiten',
       newsIntro: 'Produkt-Updates nach und nach — tippe auf einen Eintrag für die Details.',
       newsHome: '← Start',
@@ -196,7 +196,7 @@
         '拖入 MP3、WAV 或 MIDI，粘贴音乐链接，或打开内置演示。转录在本地用 Spotify Basic Pitch 完成；共享链接通过带 yt-dlp 的本地小助手处理。',
       platformsTitle: '网页、电视与手机。',
       platformsBody:
-        '在浏览器中运行、安装三星 Tizen 组件，或构建 Android 应用。本地音频与 MIDI 可离线使用；需要网页链接时打开托管应用（或电脑地址）。',
+        '在浏览器中运行、安装三星 Tizen 组件，或构建 Android 应用。本地音频与 MIDI 可离线使用；需要网页链接时在电脑上启动应用（`npm run dev`）。',
       newsTitle: '动态',
       newsIntro: '产品更新会陆续发布——点开条目查看详情。',
       newsHome: '← 首页',
@@ -220,7 +220,7 @@
         'MP3・WAV・MIDI をドロップするか、音楽リンクを貼るか、内蔵デモを開きます。書き起こしは Spotify Basic Pitch で端末上で実行され、共有リンクは yt-dlp 付きの小さなローカルヘルパーを使います。',
       platformsTitle: 'Web・TV・スマホ。',
       platformsBody:
-        'ブラウザで動かす、Samsung Tizen ウィジェットを入れる、または Android アプリをビルド。ローカルの音声と MIDI はオフラインで使え、Web リンクが必要なときはホストされたアプリ（または PC のアドレス）を開きます。',
+        'ブラウザで動かす、Samsung Tizen ウィジェットを入れる、または Android アプリをビルド。ローカルの音声と MIDI はオフラインで使え、Web リンクが必要なときは PC でアプリを起動します（`npm run dev`）。',
       newsTitle: 'ニュース',
       newsIntro: '製品の更新を随時掲載 — 項目を開くと詳細が見られます。',
       newsHome: '← ホーム',

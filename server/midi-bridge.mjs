@@ -164,8 +164,7 @@ export async function handleMidiBridge(req, res, url, sendJson, readBody) {
     return true
   }
 
-  // Lightweight keepalive used by display/keyboard clients so hosted Node (Railway)
-  // does not idle-sleep while a bridge session is open.
+  // Lightweight keepalive used by display/keyboard clients while a bridge session is open.
   if (req.method === 'POST' && action === 'keepalive') {
     room.updated = Date.now()
     sendJson(res, 200, { ok: true, room: key, listeners: room.tv.size })

@@ -3,8 +3,10 @@ import { cloneStoredSheets } from './prepare'
 import type { DifficultyLevels, DifficultySheets, RawNote } from './types'
 
 const DB_NAME = 'pianosmith'
-const DB_VERSION = 3
+/** v4: song rows are metadata only; audio/notes/levels/sheets live in songPayloads. */
+const DB_VERSION = 4
 const SONGS = 'songs'
+const PAYLOADS = 'songPayloads'
 const FOLDERS = 'folders'
 const SYNC = 'sync'
 /** Soft cap for newly saved songs only — sync/import must not prune the library mid-merge. */
@@ -48,6 +50,14 @@ export interface LibrarySong extends LibrarySongMeta {
   sheets?: DifficultySheets
 }
 
+type SongPayload = {
+  id: string
+  data: ArrayBuffer
+  notes: RawNote[]
+  levels?: DifficultyLevels
+  sheets?: DifficultySheets
+}
+
 export type LibrarySongInput = {
   title: string
   kind: LibraryKind
@@ -84,57 +94,6 @@ function cloneLevels(levels: DifficultyLevels | undefined): DifficultyLevels | u
   )
 }
 
-function openDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, DB_VERSION)
-    request.onupgradeneeded = () => {
-      const db = request.result
-      const tx = request.transaction
-      if (!db.objectStoreNames.contains(SONGS)) {
-        const store = db.createObjectStore(SONGS, { keyPath: 'id' })
-        store.createIndex('updatedAt', 'updatedAt')
-        store.createIndex('source', 'source', { unique: true })
-        store.createIndex('folderId', 'folderId')
-      } else if (tx) {
-        const store = tx.objectStore(SONGS)
-        if (!store.indexNames.contains('folderId')) store.createIndex('folderId', 'folderId')
-      }
-      if (!db.objectStoreNames.contains(FOLDERS)) {
-        const folders = db.createObjectStore(FOLDERS, { keyPath: 'id' })
-        folders.createIndex('parentId', 'parentId')
-        folders.createIndex('updatedAt', 'updatedAt')
-      }
-      if (!db.objectStoreNames.contains(SYNC)) {
-        db.createObjectStore(SYNC)
-      }
-    }
-    request.onsuccess = async () => {
-      const db = request.result
-      try {
-        await migrateSongs(db)
-        resolve(db)
-      } catch (error) {
-        db.close()
-        reject(error)
-      }
-    }
-    request.onerror = () => reject(request.error || new Error(t('idbUnavailable')))
-  })
-}
-
-async function migrateSongs(db: IDBDatabase): Promise<void> {
-  if (!db.objectStoreNames.contains(SONGS)) return
-  const tx = db.transaction(SONGS, 'readwrite')
-  const store = tx.objectStore(SONGS)
-  const rows = (await requestToPromise(store.getAll())) as Array<LibrarySong & { folderId?: string }>
-  for (const row of rows) {
-    if (typeof row.folderId === 'string') continue
-    row.folderId = ROOT_FOLDER_ID
-    store.put(row)
-  }
-  await txDone(tx)
-}
-
 function requestToPromise<T>(request: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
     request.onsuccess = () => resolve(request.result)
@@ -150,6 +109,109 @@ function txDone(tx: IDBTransaction): Promise<void> {
   })
 }
 
+function ensureSongIndexes(store: IDBObjectStore): void {
+  if (!store.indexNames.contains('updatedAt')) store.createIndex('updatedAt', 'updatedAt')
+  if (!store.indexNames.contains('source')) store.createIndex('source', 'source', { unique: true })
+  if (!store.indexNames.contains('folderId')) store.createIndex('folderId', 'folderId')
+}
+
+/** One-time v4 split: move heavy fields out of song rows during the upgrade transaction. */
+function migrateSongsToPayloads(tx: IDBTransaction): void {
+  if (!tx.objectStoreNames.contains(SONGS) || !tx.objectStoreNames.contains(PAYLOADS)) return
+  const songs = tx.objectStore(SONGS)
+  const payloads = tx.objectStore(PAYLOADS)
+  const request = songs.openCursor()
+  request.onsuccess = () => {
+    const cursor = request.result
+    if (!cursor) return
+    const row = cursor.value as LibrarySong & { data?: ArrayBuffer; notes?: RawNote[] }
+    const folderId = typeof row.folderId === 'string' ? row.folderId : ROOT_FOLDER_ID
+    if (row.data instanceof ArrayBuffer) {
+      const payload: SongPayload = {
+        id: row.id,
+        data: row.data,
+        notes: Array.isArray(row.notes) ? row.notes : [],
+      }
+      if (row.levels) payload.levels = row.levels
+      if (row.sheets) payload.sheets = row.sheets
+      payloads.put(payload)
+      cursor.update({
+        id: row.id,
+        title: row.title,
+        kind: row.kind,
+        source: row.source,
+        mime: row.mime,
+        bytes: row.bytes,
+        duration: row.duration,
+        folderId,
+        createdAt: row.createdAt,
+        updatedAt: row.updatedAt,
+      } satisfies LibrarySongMeta)
+    } else if (row.folderId !== folderId) {
+      cursor.update({ ...row, folderId })
+    }
+    cursor.continue()
+  }
+}
+
+function openDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(DB_NAME, DB_VERSION)
+    request.onupgradeneeded = (event) => {
+      const db = request.result
+      const tx = request.transaction
+      if (!tx) return
+
+      if (!db.objectStoreNames.contains(SONGS)) {
+        const store = db.createObjectStore(SONGS, { keyPath: 'id' })
+        ensureSongIndexes(store)
+      } else {
+        ensureSongIndexes(tx.objectStore(SONGS))
+      }
+
+      if (!db.objectStoreNames.contains(PAYLOADS)) {
+        db.createObjectStore(PAYLOADS, { keyPath: 'id' })
+      }
+
+      if (!db.objectStoreNames.contains(FOLDERS)) {
+        const folders = db.createObjectStore(FOLDERS, { keyPath: 'id' })
+        folders.createIndex('parentId', 'parentId')
+        folders.createIndex('updatedAt', 'updatedAt')
+      }
+
+      if (!db.objectStoreNames.contains(SYNC)) {
+        db.createObjectStore(SYNC)
+      }
+
+      if (event.oldVersion < 4) migrateSongsToPayloads(tx)
+    }
+    request.onsuccess = () => resolve(request.result)
+    request.onerror = () => reject(request.error || new Error(t('idbUnavailable')))
+  })
+}
+
+let dbPromise: Promise<IDBDatabase> | null = null
+
+function getDb(): Promise<IDBDatabase> {
+  if (!dbPromise) {
+    dbPromise = openDb().then((db) => {
+      db.onclose = () => {
+        dbPromise = null
+      }
+      db.onversionchange = () => {
+        db.close()
+        dbPromise = null
+      }
+      return db
+    })
+  }
+  return dbPromise
+}
+
+async function withDb<T>(fn: (db: IDBDatabase) => Promise<T>): Promise<T> {
+  return fn(await getDb())
+}
+
 function sourceKey(source: string): string {
   return source.trim().slice(0, 500) || `local:${Date.now()}`
 }
@@ -163,46 +225,64 @@ function cleanName(name: string): string {
   return name.replace(/[\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80)
 }
 
-function toMeta(song: LibrarySong): LibrarySongMeta {
+function normalizeMeta(row: LibrarySongMeta): LibrarySongMeta {
   return {
+    id: row.id,
+    title: row.title,
+    kind: row.kind,
+    source: row.source,
+    mime: row.mime,
+    bytes: row.bytes,
+    duration: row.duration,
+    folderId: row.folderId || ROOT_FOLDER_ID,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  }
+}
+
+function toMeta(song: LibrarySong | LibrarySongMeta): LibrarySongMeta {
+  return normalizeMeta(song)
+}
+
+function buildPayload(song: {
+  id: string
+  data: ArrayBuffer
+  notes: RawNote[]
+  levels?: DifficultyLevels
+  sheets?: DifficultySheets
+}): SongPayload {
+  const levels = cloneLevels(song.levels)
+  const sheets = cloneStoredSheets(song.sheets)
+  const payload: SongPayload = {
     id: song.id,
-    title: song.title,
-    kind: song.kind,
-    source: song.source,
-    mime: song.mime,
-    bytes: song.bytes,
-    duration: song.duration,
-    folderId: song.folderId || ROOT_FOLDER_ID,
-    createdAt: song.createdAt,
-    updatedAt: song.updatedAt,
+    data: song.data,
+    notes: cloneRawNotes(song.notes),
   }
+  if (levels) payload.levels = levels
+  if (sheets) payload.sheets = sheets
+  return payload
 }
 
-async function withDb<T>(fn: (db: IDBDatabase) => Promise<T>): Promise<T> {
-  const db = await openDb()
-  try {
-    return await fn(db)
-  } finally {
-    db.close()
+function mergeSong(meta: LibrarySongMeta, payload: SongPayload | undefined): LibrarySong | null {
+  if (!payload) return null
+  const song: LibrarySong = {
+    ...normalizeMeta(meta),
+    data: payload.data,
+    notes: payload.notes || [],
   }
+  if (payload.levels) song.levels = payload.levels
+  if (payload.sheets) song.sheets = payload.sheets
+  return song
 }
 
-/** Walk songs one row at a time and keep only metadata (no audio/notes buffers). */
-function readSongMetas(store: IDBObjectStore): Promise<LibrarySongMeta[]> {
-  return new Promise((resolve, reject) => {
-    const rows: LibrarySongMeta[] = []
-    const request = store.openCursor()
-    request.onerror = () => reject(request.error || new Error(t('idbOpFailed')))
-    request.onsuccess = () => {
-      const cursor = request.result
-      if (!cursor) {
-        resolve(rows)
-        return
-      }
-      rows.push(toMeta(cursor.value as LibrarySong))
-      cursor.continue()
-    }
-  })
+function sortMetas(rows: LibrarySongMeta[], locale = localeTag()): LibrarySongMeta[] {
+  return rows
+    .map(normalizeMeta)
+    .sort((a, b) => b.updatedAt - a.updatedAt || a.title.localeCompare(b.title, locale))
+}
+
+function readAllMetas(store: IDBObjectStore): Promise<LibrarySongMeta[]> {
+  return requestToPromise(store.getAll() as IDBRequest<LibrarySongMeta[]>).then(sortMetas)
 }
 
 let libraryReady: Promise<void> | null = null
@@ -211,7 +291,8 @@ let libraryReady: Promise<void> | null = null
 export function ensureLibraryReady(): Promise<void> {
   if (!libraryReady) {
     libraryReady = withDb(async (db) => {
-      const tx = db.transaction([SONGS, FOLDERS], 'readonly')
+      const stores = db.objectStoreNames.contains(PAYLOADS) ? [SONGS, PAYLOADS, FOLDERS] : [SONGS, FOLDERS]
+      const tx = db.transaction(stores, 'readonly')
       await Promise.all([
         requestToPromise(tx.objectStore(SONGS).count()),
         requestToPromise(tx.objectStore(FOLDERS).count()),
@@ -237,88 +318,82 @@ export async function countLibrarySongs(): Promise<number> {
 export async function listLibrarySongs(folderId = ROOT_FOLDER_ID): Promise<LibrarySongMeta[]> {
   return withDb(async (db) => {
     const tx = db.transaction(SONGS, 'readonly')
-    const rows = await readSongMetas(tx.objectStore(SONGS))
+    const store = tx.objectStore(SONGS)
+    const target = folderId || ROOT_FOLDER_ID
+    const rows = store.indexNames.contains('folderId')
+      ? ((await requestToPromise(store.index('folderId').getAll(target))) as LibrarySongMeta[])
+      : ((await requestToPromise(store.getAll())) as LibrarySongMeta[]).filter(
+          (row) => (row.folderId || ROOT_FOLDER_ID) === target,
+        )
     await txDone(tx)
-    return rows
-      .filter((row) => (row.folderId || ROOT_FOLDER_ID) === folderId)
-      .sort((a, b) => b.updatedAt - a.updatedAt || a.title.localeCompare(b.title, 'it'))
+    return sortMetas(rows, 'it')
   })
 }
 
-/** Metadata for every song — safe for browser/heal without loading audio into RAM. */
+/** Metadata for every song — browse/heal without loading audio into RAM. */
 export async function listAllLibrarySongMetas(): Promise<LibrarySongMeta[]> {
   return withDb(async (db) => {
     const tx = db.transaction(SONGS, 'readonly')
-    const rows = await readSongMetas(tx.objectStore(SONGS))
+    const rows = await readAllMetas(tx.objectStore(SONGS))
     await txDone(tx)
     return rows
-      .map((row) => ({ ...row, folderId: row.folderId || ROOT_FOLDER_ID }))
-      .sort((a, b) => b.updatedAt - a.updatedAt || a.title.localeCompare(b.title, localeTag()))
   })
 }
 
 export async function listAllLibrarySongs(): Promise<LibrarySong[]> {
   return withDb(async (db) => {
-    const tx = db.transaction(SONGS, 'readonly')
-    const store = tx.objectStore(SONGS)
-    // Prefer a cursor so Tizen does not allocate one giant getAll() of every audio buffer.
-    const rows: LibrarySong[] = await new Promise((resolve, reject) => {
-      const out: LibrarySong[] = []
-      const request = store.openCursor()
-      request.onerror = () => reject(request.error || new Error(t('idbOpFailed')))
-      request.onsuccess = () => {
-        const cursor = request.result
-        if (!cursor) {
-          resolve(out)
-          return
-        }
-        const row = cursor.value as LibrarySong
-        out.push({ ...row, folderId: row.folderId || ROOT_FOLDER_ID })
-        cursor.continue()
+    const stores = db.objectStoreNames.contains(PAYLOADS) ? [SONGS, PAYLOADS] : [SONGS]
+    const tx = db.transaction(stores, 'readonly')
+    const metaStore = tx.objectStore(SONGS)
+    const payloadStore = db.objectStoreNames.contains(PAYLOADS) ? tx.objectStore(PAYLOADS) : null
+    const metas = (await requestToPromise(metaStore.getAll())) as LibrarySongMeta[]
+    const songs: LibrarySong[] = []
+    for (const meta of metas) {
+      if (payloadStore) {
+        const payload = (await requestToPromise(payloadStore.get(meta.id))) as SongPayload | undefined
+        const song = mergeSong(meta, payload)
+        if (song) songs.push(song)
+        continue
       }
-    })
+      // Pre-v4 fallback (should not happen after upgrade).
+      const legacy = meta as LibrarySong
+      if (legacy.data instanceof ArrayBuffer) {
+        songs.push({ ...legacy, folderId: legacy.folderId || ROOT_FOLDER_ID })
+      }
+    }
     await txDone(tx)
-    return rows.sort((a, b) => b.updatedAt - a.updatedAt || a.title.localeCompare(b.title, localeTag()))
+    return songs.sort((a, b) => b.updatedAt - a.updatedAt || a.title.localeCompare(b.title, localeTag()))
   })
 }
 
-/** Patch folderId without rewriting notes/audio when heal only moves a song. */
+/** Patch folderId without touching audio/notes payloads. */
 export async function updateLibrarySongFolder(id: string, folderId: string): Promise<void> {
   await withDb(async (db) => {
     const tx = db.transaction(SONGS, 'readwrite')
     const store = tx.objectStore(SONGS)
-    const row = (await requestToPromise(store.get(id))) as LibrarySong | undefined
+    const row = (await requestToPromise(store.get(id))) as LibrarySongMeta | undefined
     if (!row) {
       await txDone(tx)
       return
     }
     row.folderId = folderId || ROOT_FOLDER_ID
-    store.put(row)
+    store.put(normalizeMeta(row))
     await txDone(tx)
   })
 }
 
 export async function putLibrarySong(song: LibrarySong): Promise<LibrarySongMeta> {
   return withDb(async (db) => {
-    const tx = db.transaction(SONGS, 'readwrite')
-    const store = tx.objectStore(SONGS)
-    const levels = cloneLevels(song.levels)
-    const sheets = cloneStoredSheets(song.sheets)
-    const next: LibrarySong = {
+    const tx = db.transaction([SONGS, PAYLOADS], 'readwrite')
+    const meta = toMeta({
       ...song,
       folderId: song.folderId || ROOT_FOLDER_ID,
       bytes: song.data.byteLength,
-      notes: cloneRawNotes(song.notes),
-      ...(levels ? { levels } : {}),
-      ...(sheets ? { sheets } : {}),
-    }
-    if (!levels) delete next.levels
-    if (!sheets) delete next.sheets
-    store.put(next)
-    // Do not prune here: sync/import batch writes would delete siblings mid-merge while the
-    // shared-folder manifest still listed them (browser empty, JSON still complete).
+    })
+    tx.objectStore(SONGS).put(meta)
+    tx.objectStore(PAYLOADS).put(buildPayload(song))
     await txDone(tx)
-    return toMeta(next)
+    return meta
   })
 }
 
@@ -507,13 +582,14 @@ export async function renameLibrarySong(id: string, title: string): Promise<Libr
   return withDb(async (db) => {
     const tx = db.transaction(SONGS, 'readwrite')
     const store = tx.objectStore(SONGS)
-    const song = (await requestToPromise(store.get(id))) as LibrarySong | undefined
+    const song = (await requestToPromise(store.get(id))) as LibrarySongMeta | undefined
     if (!song) throw new Error(t('songNotFound'))
     song.title = cleaned
     song.updatedAt = Date.now()
-    store.put(song)
+    const meta = normalizeMeta(song)
+    store.put(meta)
     await txDone(tx)
-    return toMeta(song)
+    return meta
   })
 }
 
@@ -532,32 +608,42 @@ export async function removeFolder(id: string): Promise<void> {
 
 export async function getLibrarySong(id: string): Promise<LibrarySong | null> {
   return withDb(async (db) => {
-    const tx = db.transaction(SONGS, 'readonly')
-    const row = (await requestToPromise(tx.objectStore(SONGS).get(id))) as LibrarySong | undefined
+    const stores = db.objectStoreNames.contains(PAYLOADS) ? [SONGS, PAYLOADS] : [SONGS]
+    const tx = db.transaction(stores, 'readonly')
+    const meta = (await requestToPromise(tx.objectStore(SONGS).get(id))) as LibrarySongMeta | undefined
+    if (!meta) {
+      await txDone(tx)
+      return null
+    }
+    if (!db.objectStoreNames.contains(PAYLOADS)) {
+      await txDone(tx)
+      const legacy = meta as LibrarySong
+      return legacy.data instanceof ArrayBuffer ? { ...legacy, folderId: legacy.folderId || ROOT_FOLDER_ID } : null
+    }
+    const payload = (await requestToPromise(tx.objectStore(PAYLOADS).get(id))) as SongPayload | undefined
     await txDone(tx)
-    return row || null
+    return mergeSong(meta, payload)
   })
 }
 
-async function findBySource(store: IDBObjectStore, source: string): Promise<LibrarySong | null> {
+async function findMetaBySource(store: IDBObjectStore, source: string): Promise<LibrarySongMeta | null> {
   const index = store.index('source')
-  const row = (await requestToPromise(index.get(source))) as LibrarySong | undefined
+  const row = (await requestToPromise(index.get(source))) as LibrarySongMeta | undefined
   return row || null
 }
 
-async function allSongs(store: IDBObjectStore): Promise<LibrarySong[]> {
-  return (await requestToPromise(store.getAll())) as LibrarySong[]
-}
-
-async function prune(store: IDBObjectStore, keepId: string): Promise<void> {
-  const rows = (await allSongs(store)).sort((a, b) => a.updatedAt - b.updatedAt)
+async function prune(metaStore: IDBObjectStore, payloadStore: IDBObjectStore, keepId: string): Promise<void> {
+  const rows = ((await requestToPromise(metaStore.getAll())) as LibrarySongMeta[]).sort(
+    (a, b) => a.updatedAt - b.updatedAt,
+  )
   let total = rows.reduce((sum, row) => sum + (row.bytes || 0), 0)
   while (rows.length > MAX_SONGS || total > MAX_BYTES) {
     const oldest = rows.find((row) => row.id !== keepId) || rows[0]
     if (!oldest) break
     total -= oldest.bytes || 0
     rows.splice(rows.indexOf(oldest), 1)
-    store.delete(oldest.id)
+    metaStore.delete(oldest.id)
+    payloadStore.delete(oldest.id)
   }
 }
 
@@ -565,12 +651,13 @@ export async function saveLibrarySong(input: LibrarySongInput): Promise<LibraryS
   const source = sourceKey(input.source)
   const now = Date.now()
   return withDb(async (db) => {
-    const tx = db.transaction(SONGS, 'readwrite')
-    const store = tx.objectStore(SONGS)
-    const existing = await findBySource(store, source)
+    const tx = db.transaction([SONGS, PAYLOADS], 'readwrite')
+    const metaStore = tx.objectStore(SONGS)
+    const payloadStore = tx.objectStore(PAYLOADS)
+    const existing = await findMetaBySource(metaStore, source)
     const levels = cloneLevels(input.levels)
     const sheets = cloneStoredSheets(input.sheets)
-    const song: LibrarySong = {
+    const meta: LibrarySongMeta = {
       id: existing?.id || newId('song'),
       title: input.title.slice(0, 180) || 'Audio',
       kind: input.kind,
@@ -581,15 +668,20 @@ export async function saveLibrarySong(input: LibrarySongInput): Promise<LibraryS
       folderId: existing?.folderId ?? input.folderId ?? ROOT_FOLDER_ID,
       createdAt: existing?.createdAt || now,
       updatedAt: now,
-      data: input.data,
-      notes: cloneRawNotes(input.notes),
-      ...(levels ? { levels } : {}),
-      ...(sheets ? { sheets } : {}),
     }
-    store.put(song)
-    await prune(store, song.id)
+    metaStore.put(meta)
+    payloadStore.put(
+      buildPayload({
+        id: meta.id,
+        data: input.data,
+        notes: input.notes,
+        levels: levels,
+        sheets: sheets,
+      }),
+    )
+    await prune(metaStore, payloadStore, meta.id)
     await txDone(tx)
-    return toMeta(song)
+    return meta
   })
 }
 
@@ -597,7 +689,7 @@ export async function moveLibrarySong(id: string, folderId: string): Promise<voi
   await withDb(async (db) => {
     const tx = db.transaction([SONGS, FOLDERS], 'readwrite')
     const songs = tx.objectStore(SONGS)
-    const song = (await requestToPromise(songs.get(id))) as LibrarySong | undefined
+    const song = (await requestToPromise(songs.get(id))) as LibrarySongMeta | undefined
     if (!song) throw new Error(t('songNotFound'))
     const target = folderId || ROOT_FOLDER_ID
     if (target) {
@@ -606,7 +698,7 @@ export async function moveLibrarySong(id: string, folderId: string): Promise<voi
     }
     song.folderId = target
     song.updatedAt = Date.now()
-    songs.put(song)
+    songs.put(normalizeMeta(song))
     await txDone(tx)
   })
 }
@@ -655,8 +747,10 @@ export async function moveFolder(id: string, parentId: string): Promise<void> {
 
 export async function removeLibrarySong(id: string): Promise<void> {
   await withDb(async (db) => {
-    const tx = db.transaction(SONGS, 'readwrite')
+    const stores = db.objectStoreNames.contains(PAYLOADS) ? [SONGS, PAYLOADS] : [SONGS]
+    const tx = db.transaction(stores, 'readwrite')
     tx.objectStore(SONGS).delete(id)
+    if (db.objectStoreNames.contains(PAYLOADS)) tx.objectStore(PAYLOADS).delete(id)
     await txDone(tx)
   })
 }
