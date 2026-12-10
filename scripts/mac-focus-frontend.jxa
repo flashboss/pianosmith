@@ -108,6 +108,64 @@ function run(argv) {
     return false
   }
 
+  function windowTitle(win) {
+    try {
+      return String(win.name() || '')
+    } catch (error) {}
+    try {
+      return String(win.title() || '')
+    } catch (error) {}
+    return ''
+  }
+
+  /** Raise a window even when it lives on another Space or display. */
+  function raiseAcrossSpaces(appName, hintTitle) {
+    try {
+      var proc = Application('System Events').processes.byName(appName)
+      proc.frontmost = true
+      var sw = [].slice.call(proc.windows())
+      if (!sw.length) return
+      var hint = String(hintTitle || '')
+        .toLowerCase()
+        .replace(/\s+/g, ' ')
+        .trim()
+      var target = null
+      if (hint) {
+        var hintKey = hint.slice(0, Math.min(32, hint.length))
+        for (var i = 0; i < sw.length; i++) {
+          var name = ''
+          try {
+            name = String(sw[i].name() || '')
+              .toLowerCase()
+              .replace(/\s+/g, ' ')
+          } catch (error) {
+            continue
+          }
+          if (!name) continue
+          if (name.indexOf(hintKey) >= 0 || (hintKey.length >= 8 && hint.indexOf(name.slice(0, 16)) >= 0)) {
+            target = sw[i]
+            break
+          }
+        }
+      }
+      if (!target) target = sw[0]
+      try {
+        target.actions.byName('AXRaise').perform()
+      } catch (error) {
+        try {
+          target.actions['AXRaise'].perform()
+        } catch (error2) {}
+      }
+      try {
+        delay(0.12)
+      } catch (error) {}
+      try {
+        proc.frontmost = true
+        target.actions.byName('AXRaise').perform()
+      } catch (error) {}
+    } catch (error) {}
+  }
+
   function bringForward(app, win, tab, tabIndex, kind, appName) {
     try {
       if (kind === 'safari') win.currentTab = tab
@@ -123,15 +181,36 @@ function run(argv) {
     try {
       win.visible = true
     } catch (error) {}
+    // Nudge bounds so Mission Control actually switches Space/display for this window.
+    try {
+      var b = win.bounds()
+      if (b && typeof b === 'object') {
+        var x = b.x !== undefined ? b.x : b[0]
+        var y = b.y !== undefined ? b.y : b[1]
+        var wdt = b.width !== undefined ? b.width : b[2]
+        var hgt = b.height !== undefined ? b.height : b[3]
+        if (typeof x === 'number' && typeof y === 'number') {
+          try {
+            win.bounds = { x: x, y: y, width: wdt, height: hgt }
+          } catch (error) {
+            try {
+              win.bounds = [x, y, x + wdt, y + hgt]
+            } catch (error2) {}
+          }
+        }
+      }
+    } catch (error) {}
     try {
       win.index = 1
     } catch (error) {}
     try {
       app.activate()
     } catch (error) {}
+    var hint = windowTitle(win)
     try {
-      Application('System Events').processes.byName(appName).frontmost = true
+      if (!hint && tab) hint = String(tab.name ? tab.name() : '') || String(tab.title ? tab.title() : '')
     } catch (error) {}
+    raiseAcrossSpaces(appName, hint)
   }
 
   for (var i = 0; i < browsers.length; i++) {
@@ -139,6 +218,7 @@ function run(argv) {
     if (!isRunning(spec.name)) continue
     try {
       var app = Application(spec.name)
+      // every window — including other Spaces / displays (Chromium exposes them).
       var windows = [].slice.call(app.windows())
       for (var w = 0; w < windows.length; w++) {
         var win = windows[w]
