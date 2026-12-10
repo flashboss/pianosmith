@@ -2,10 +2,19 @@ import { t } from './i18n'
 
 const GITHUB_REPO = 'flashboss/pianosmith'
 const RELEASES_URL = `https://github.com/${GITHUB_REPO}/releases`
-const CACHE_KEY = 'pianosmith.updateCheck.v2'
+const CACHE_KEY = 'pianosmith.updateCheck.v3'
 /** Cleared on startup — older builds wrongly hid the button after download click. */
-const LEGACY_DISMISS_KEYS = ['pianosmith.updateDismissed', 'pianosmith.updateDismissed.session']
+const LEGACY_DISMISS_KEYS = [
+  'pianosmith.updateDismissed',
+  'pianosmith.updateDismissed.session',
+  'pianosmith.updateCheck.v1',
+  'pianosmith.updateCheck.v2',
+]
 const CACHE_MS = 6 * 60 * 60 * 1000
+
+/** Once we show an update, keep it until this running build's APP_VERSION catches up. */
+let announcedLatest: string | null = null
+let announcedHref = RELEASES_URL
 
 const ASSET_PATTERNS: Record<string, RegExp[]> = {
   win: [/PianoSmith-[0-9.]+-win-x64\.msix$/i, /PianoSmith-[0-9.]+-win-x64\.zip$/i],
@@ -164,8 +173,8 @@ function clearLegacyDismiss(): void {
   }
 }
 
-/** Show only while the running build is older than GitHub latest (hides after install). */
-function shouldShowUpdate(latest: string): boolean {
+/** True while GitHub (or a previously announced tag) is newer than this running build. */
+function runningBuildNeedsUpdate(latest: string): boolean {
   return isNewerVersion(latest, APP_VERSION)
 }
 
@@ -198,32 +207,55 @@ function hideUpdateUi(): void {
     const el = document.getElementById(id)
     if (!(el instanceof HTMLAnchorElement)) continue
     el.hidden = true
+    el.onclick = null
+  }
+}
+
+function openUpdateDownload(event: MouseEvent): void {
+  // Never hide on click/download — only after a relaunch with a newer APP_VERSION.
+  event.preventDefault()
+  event.stopPropagation()
+  const href = announcedHref || RELEASES_URL
+  try {
+    window.open(href, '_blank', 'noopener,noreferrer')
+  } catch {
+    location.assign(href)
   }
 }
 
 function applyUpdateUi(latest: string, href: string): void {
-  const label = t('updateAvailable', { version: latest })
-  const aria = t('updateAvailableAria', { version: latest })
+  announcedLatest = latest.replace(/^v/i, '')
+  announcedHref = href || RELEASES_URL
+  const label = t('updateAvailable', { version: announcedLatest })
+  const aria = t('updateAvailableAria', { version: announcedLatest })
   for (const id of ['app-update', 'app-update-top']) {
     const el = document.getElementById(id)
     if (!(el instanceof HTMLAnchorElement)) continue
-    el.href = href
+    el.href = announcedHref
     el.target = '_blank'
     el.rel = 'noopener noreferrer'
     el.textContent = label
     el.setAttribute('aria-label', aria)
     el.hidden = false
     el.removeAttribute('data-i18n')
-    el.onclick = null
+    el.onclick = openUpdateDownload
   }
 }
 
 function presentUpdate(result: CachedUpdate): void {
-  if (shouldShowUpdate(result.latest)) {
+  if (runningBuildNeedsUpdate(result.latest)) {
     applyUpdateUi(result.latest, result.href)
-  } else {
-    hideUpdateUi()
+    return
   }
+  // Remote is not newer than this build. Hide only if we are caught up to what we announced
+  // (typical after install/relaunch). Do not clear a banner just because a refetch glitched
+  // after the user opened the download tab.
+  if (announcedLatest && runningBuildNeedsUpdate(announcedLatest)) {
+    applyUpdateUi(announcedLatest, announcedHref)
+    return
+  }
+  announcedLatest = null
+  hideUpdateUi()
 }
 
 async function fetchLatestUpdate(): Promise<CachedUpdate> {
@@ -266,7 +298,10 @@ async function runUpdateCheck(force = false): Promise<void> {
     writeCache(result)
     presentUpdate(result)
   } catch {
-    /* offline / rate limit — stay quiet */
+    // Keep an already-visible banner if the running build is still behind.
+    if (announcedLatest && runningBuildNeedsUpdate(announcedLatest)) {
+      applyUpdateUi(announcedLatest, announcedHref)
+    }
   }
 }
 
@@ -274,8 +309,15 @@ async function runUpdateCheck(force = false): Promise<void> {
 export async function initUpdateCheck(): Promise<void> {
   clearLegacyDismiss()
   await runUpdateCheck(false)
-  // After install/restart, a later tab focus should clear a stale banner.
+  // Returning from the download tab must not dismiss the banner. Only a newer
+  // baked APP_VERSION (after install + relaunch) hides it. Soft re-check without
+  // treating a transient API miss as "up to date".
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') void runUpdateCheck(true)
+    if (document.visibilityState !== 'visible') return
+    if (announcedLatest && runningBuildNeedsUpdate(announcedLatest)) {
+      applyUpdateUi(announcedLatest, announcedHref)
+      return
+    }
+    void runUpdateCheck(true)
   })
 }
