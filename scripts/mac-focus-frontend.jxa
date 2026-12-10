@@ -62,20 +62,50 @@ function run(argv) {
   }
 
   var running = []
+  var listedOk = false
   try {
     var listed = Application('System Events').processes.name()
     running = [].slice.call(listed).map(function (name) {
       return String(name)
     })
+    listedOk = true
   } catch (error) {
-    return 'missing'
+    // No Automation permission yet — still try each browser app directly.
+    listedOk = false
   }
 
   function isRunning(appName) {
+    if (!listedOk) return true
     for (var r = 0; r < running.length; r++) {
       if (running[r] === appName) return true
     }
     return false
+  }
+
+  function bringForward(app, win, tab, tabIndex, kind, appName) {
+    try {
+      if (kind === 'safari') win.currentTab = tab
+      else if (kind === 'firefox') {
+        // Firefox JXA support is limited; activating the window is best-effort.
+      } else {
+        win.activeTabIndex = tabIndex + 1
+      }
+    } catch (error) {}
+    try {
+      win.miniaturized = false
+    } catch (error) {}
+    try {
+      win.visible = true
+    } catch (error) {}
+    try {
+      win.index = 1
+    } catch (error) {}
+    try {
+      app.activate()
+    } catch (error) {}
+    try {
+      Application('System Events').processes.byName(appName).frontmost = true
+    } catch (error) {}
   }
 
   for (var i = 0; i < browsers.length; i++) {
@@ -100,20 +130,7 @@ function run(argv) {
             continue
           }
           if (!matches(tabUrl)) continue
-          try {
-            if (spec.kind === 'safari') win.currentTab = tabs[t]
-            else if (spec.kind === 'firefox') {
-              // Firefox JXA support is limited; activating the window is best-effort.
-            } else {
-              win.activeTabIndex = t + 1
-            }
-          } catch (error) {}
-          try {
-            win.index = 1
-          } catch (error) {}
-          try {
-            app.activate()
-          } catch (error) {}
+          bringForward(app, win, tabs[t], t, spec.kind, spec.name)
           return 'found'
         }
       }

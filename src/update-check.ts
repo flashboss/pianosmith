@@ -2,7 +2,8 @@ import { t } from './i18n'
 
 const GITHUB_REPO = 'flashboss/pianosmith'
 const RELEASES_URL = `https://github.com/${GITHUB_REPO}/releases`
-const CACHE_KEY = 'pianosmith.updateCheck.v1'
+const CACHE_KEY = 'pianosmith.updateCheck.v2'
+const DISMISS_KEY = 'pianosmith.updateDismissed'
 const CACHE_MS = 6 * 60 * 60 * 1000
 
 const ASSET_PATTERNS: Record<string, RegExp[]> = {
@@ -147,6 +148,30 @@ function findAssetForOs(assets: GithubAsset[], os: string): GithubAsset | null {
   return null
 }
 
+function readDismissedVersion(): string {
+  try {
+    return String(localStorage.getItem(DISMISS_KEY) || '').trim()
+  } catch {
+    return ''
+  }
+}
+
+function dismissVersion(version: string): void {
+  try {
+    localStorage.setItem(DISMISS_KEY, version.replace(/^v/i, ''))
+  } catch {
+    /* ignore */
+  }
+}
+
+/** Show only if GitHub is newer than this build, and not dismissed for that release. */
+function shouldShowUpdate(latest: string): boolean {
+  if (!isNewerVersion(latest, APP_VERSION)) return false
+  const dismissed = readDismissedVersion()
+  if (dismissed && !isNewerVersion(latest, dismissed)) return false
+  return true
+}
+
 function readCache(): CachedUpdate | null {
   try {
     const raw = sessionStorage.getItem(CACHE_KEY)
@@ -155,6 +180,8 @@ function readCache(): CachedUpdate | null {
     if (!parsed || typeof parsed.checkedAt !== 'number') return null
     if (parsed.current !== APP_VERSION) return null
     if (Date.now() - parsed.checkedAt > CACHE_MS) return null
+    // Recompute against current APP_VERSION in case the bake changed mid-session.
+    parsed.newer = isNewerVersion(parsed.latest, APP_VERSION)
     return parsed
   } catch {
     return null
@@ -166,6 +193,14 @@ function writeCache(value: CachedUpdate): void {
     sessionStorage.setItem(CACHE_KEY, JSON.stringify(value))
   } catch {
     /* ignore quota / private mode */
+  }
+}
+
+function hideUpdateUi(): void {
+  for (const id of ['app-update', 'app-update-top']) {
+    const el = document.getElementById(id)
+    if (!(el instanceof HTMLAnchorElement)) continue
+    el.hidden = true
   }
 }
 
@@ -182,6 +217,19 @@ function applyUpdateUi(latest: string, href: string): void {
     el.setAttribute('aria-label', aria)
     el.hidden = false
     el.removeAttribute('data-i18n')
+    el.onclick = () => {
+      // Hide after the user starts the download; reappears only for a newer tag.
+      dismissVersion(latest)
+      hideUpdateUi()
+    }
+  }
+}
+
+function presentUpdate(result: CachedUpdate): void {
+  if (shouldShowUpdate(result.latest)) {
+    applyUpdateUi(result.latest, result.href)
+  } else {
+    hideUpdateUi()
   }
 }
 
@@ -211,19 +259,29 @@ async function fetchLatestUpdate(): Promise<CachedUpdate> {
   }
 }
 
-/** Check GitHub for a newer release and show Update buttons when needed. */
-export async function initUpdateCheck(): Promise<void> {
-  const cached = readCache()
-  if (cached) {
-    if (cached.newer) applyUpdateUi(cached.latest, cached.href)
-    return
+async function runUpdateCheck(force = false): Promise<void> {
+  if (!force) {
+    const cached = readCache()
+    if (cached) {
+      presentUpdate(cached)
+      return
+    }
   }
 
   try {
     const result = await fetchLatestUpdate()
     writeCache(result)
-    if (result.newer) applyUpdateUi(result.latest, result.href)
+    presentUpdate(result)
   } catch {
     /* offline / rate limit — stay quiet */
   }
+}
+
+/** Check GitHub for a newer release and show Update buttons when needed. */
+export async function initUpdateCheck(): Promise<void> {
+  await runUpdateCheck(false)
+  // After install/restart, a later tab focus should clear a stale banner.
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') void runUpdateCheck(true)
+  })
 }

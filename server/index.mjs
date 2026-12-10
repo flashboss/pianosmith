@@ -8,6 +8,17 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { handleLibraryBridge } from './library-bridge.mjs'
 import { handleMidiBridge } from './midi-bridge.mjs'
+import {
+  desktopDataDir,
+  libraryBackupInfo,
+  MAX_BACKUP_BYTES,
+  preferredDesktopPort,
+  readDesktopState,
+  readLibraryBackup,
+  rememberDesktopPort,
+  writeDesktopState,
+  writeLibraryBackup,
+} from './desktop-data.mjs'
 
 function resolveModuleRoot() {
   // Packaged desktop builds set this before requiring the CJS bundle (import.meta is empty there).
@@ -23,12 +34,10 @@ function resolveModuleRoot() {
 /** Repo root, or pkg snapshot root when PIANOSMITH_ROOT is set. */
 const root = resolveModuleRoot()
 const prod = process.env.NODE_ENV === 'production'
-/** Preferred listen port; if busy by something else we walk upward. */
-const PREFERRED_PORT = Number(process.env.PORT || 5173)
 const PORT_TRIES = 30
 const ID = /^[a-zA-Z0-9_-]{11}$/
 /** Filled after listen — used in logs and /api/health. */
-let listeningPort = PREFERRED_PORT
+let listeningPort = 5173
 
 const AUDIO_TYPES = {
   '.mp3': 'audio/mpeg',
@@ -601,6 +610,67 @@ const server = http.createServer(async (req, res) => {
   try {
     if (await handleMidiBridge(req, res, url, sendJson, readBody)) return
     if (await handleLibraryBridge(req, res, url, sendJson)) return
+    if (url.pathname === '/api/desktop/state') {
+      if (req.method === 'GET') {
+        const state = await readDesktopState()
+        const backup = await libraryBackupInfo()
+        sendJson(res, 200, {
+          ok: true,
+          dataDir: desktopDataDir(),
+          lastPort: state.lastPort ?? listeningPort,
+          sync: state.sync || null,
+          ...backup,
+        })
+        return
+      }
+      if (req.method === 'PUT' || req.method === 'POST') {
+        const raw = await readBody(req, 2_000_000)
+        let body = {}
+        try {
+          body = JSON.parse(raw.toString('utf8') || '{}')
+        } catch {
+          sendJson(res, 400, { message: 'Invalid JSON' })
+          return
+        }
+        const patch = {}
+        if (body.sync && typeof body.sync === 'object') patch.sync = body.sync
+        if (Number.isFinite(Number(body.lastPort))) patch.lastPort = Number(body.lastPort)
+        const next = await writeDesktopState(patch)
+        sendJson(res, 200, { ok: true, ...next, ...(await libraryBackupInfo()) })
+        return
+      }
+    }
+    if (url.pathname === '/api/desktop/library-backup') {
+      if (req.method === 'GET') {
+        const buf = await readLibraryBackup()
+        if (!buf || !buf.length) {
+          sendJson(res, 404, { message: 'No library backup' })
+          return
+        }
+        res.writeHead(200, {
+          'Content-Type': 'application/zip',
+          'Content-Length': buf.length,
+          'Cache-Control': 'no-store',
+          'Access-Control-Allow-Origin': '*',
+        })
+        res.end(buf)
+        return
+      }
+      if (req.method === 'PUT' || req.method === 'POST') {
+        try {
+          const raw = await readBody(req, MAX_BACKUP_BYTES)
+          if (!raw.length) {
+            sendJson(res, 400, { message: 'Empty backup' })
+            return
+          }
+          const info = await writeLibraryBackup(raw)
+          sendJson(res, 200, { ok: true, ...info })
+        } catch (error) {
+          sendJson(res, 400, { message: error?.message || 'Backup failed' })
+        }
+        return
+      }
+    }
     if (url.pathname === '/api/health') {
       const ytdlp = await ytdlpAvailable()
       sendJson(res, 200, {
@@ -754,10 +824,10 @@ async function listenOnce(port) {
   }
 }
 
-async function startListening() {
-  const preferred = Number.isFinite(PREFERRED_PORT) && PREFERRED_PORT > 0 ? PREFERRED_PORT : 5173
+async function startListening(preferred) {
+  const base = Number.isFinite(preferred) && preferred > 0 ? preferred : 5173
   for (let i = 0; i < PORT_TRIES; i++) {
-    const candidate = preferred + i
+    const candidate = base + i
     // Pre-check: without this, Node can bind 0.0.0.0:5173 while another app already has ::1:5173.
     if (await isPortTaken(candidate)) {
       if (await isPianoSmithOnPort(candidate)) {
@@ -779,7 +849,7 @@ async function startListening() {
       console.warn(`Port ${candidate} busy; trying ${candidate + 1}…`)
     }
   }
-  throw new Error(`No free port found from ${preferred} to ${preferred + PORT_TRIES - 1}`)
+  throw new Error(`No free port found from ${base} to ${base + PORT_TRIES - 1}`)
 }
 
 async function main() {
@@ -792,8 +862,15 @@ async function main() {
     })
   }
 
-  listeningPort = await startListening()
+  const preferred = await preferredDesktopPort(5173)
+  listeningPort = await startListening(preferred)
+  try {
+    await rememberDesktopPort(listeningPort)
+  } catch (error) {
+    console.warn('Could not persist desktop port:', error?.message || error)
+  }
   console.log(`PianoSmith  http://localhost:${listeningPort}`)
+  console.log(`             data  ${desktopDataDir()}`)
   try {
     for (const entries of Object.values(os.networkInterfaces() || {})) {
       for (const entry of entries || []) {

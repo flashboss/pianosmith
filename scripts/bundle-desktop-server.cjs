@@ -30,7 +30,7 @@ async function main() {
   const tmpServerDir = path.join(tmpDir, 'server')
   fs.mkdirSync(tmpServerDir, { recursive: true })
   fs.writeFileSync(path.join(tmpServerDir, 'index.mjs'), stripped)
-  for (const name of ['library-bridge.mjs', 'midi-bridge.mjs']) {
+  for (const name of ['library-bridge.mjs', 'midi-bridge.mjs', 'desktop-data.mjs']) {
     fs.copyFileSync(path.join(ROOT, 'server', name), path.join(tmpServerDir, name))
   }
 

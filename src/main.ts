@@ -45,6 +45,7 @@ import {
   type LibrarySongMeta,
 } from './library'
 import { LibraryBridge } from './library-bridge'
+import { initDesktopPersistence, persistDesktopSyncPrefs, scheduleDesktopLibraryBackup } from './desktop-backup'
 import {
   chooseSyncFolder,
   disconnectSyncFolder,
@@ -1766,6 +1767,8 @@ librarySyncChooseBtn.addEventListener('click', () => {
     .then((status) => {
       renderSyncStatus(status)
       toast(t('syncFolderLinked', { name: status.folderName || t('syncFolder') }))
+      void persistDesktopSyncPrefs()
+      scheduleDesktopLibraryBackup(500)
     })
     .catch((error: unknown) => {
       if (error instanceof DOMException && error.name === 'AbortError') {
@@ -1827,6 +1830,7 @@ librarySyncDisconnectBtn.addEventListener('click', () => {
     .then((status) => {
       renderSyncStatus(status)
       toast(t('syncFolderNone'))
+      void persistDesktopSyncPrefs()
     })
     .catch((error: unknown) => {
       toast(error instanceof Error ? error.message : t('syncFail'))
@@ -1835,6 +1839,7 @@ librarySyncDisconnectBtn.addEventListener('click', () => {
 librarySyncAuto.addEventListener('change', () => {
   setSyncAuto(librarySyncAuto.checked)
   renderSyncStatus()
+  void persistDesktopSyncPrefs()
 })
 
 libraryBridge.setHandlers({
@@ -3310,6 +3315,7 @@ void refreshLinkServer()
 // Label via data-i18n at init; count ASAP — do not wait on IDB warm-up (slow on Tizen).
 void refreshLibraryButton()
 void ensureLibraryReady()
+void initDesktopPersistence().then(() => refreshLibraryButton()).catch(() => undefined)
 
 /** Pull a playable URL out of Android share text (YouTube/Spotify often add a caption). */
 function extractSharedUrl(text: string): string | null {

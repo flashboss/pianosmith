@@ -687,7 +687,7 @@ function toUint8(data: ArrayBuffer | string): Uint8Array {
   return new Uint8Array(data)
 }
 
-export async function exportLibraryZip(): Promise<SyncResult> {
+async function packLibraryZipBytes(): Promise<{ bytes: Uint8Array; songCount: number; updatedAt: number }> {
   const { manifest, files } = await buildLibraryBundle()
   const deleted = mergeDeletedMaps(manifest.deleted, readTombstones())
   const entries: Record<string, Uint8Array> = {
@@ -700,12 +700,84 @@ export async function exportLibraryZip(): Promise<SyncResult> {
     entries[`${MEDIA_DIR}/${file.mediaName}`] = toUint8(file.data)
     entries[`${MEDIA_DIR}/${file.notesName}`] = toUint8(file.notesJson)
   }
-  const zipped = zipSync(entries, { level: 6 })
-  downloadBlob(new Blob([new Uint8Array(zipped)], { type: 'application/zip' }), 'pianosmith-library.zip')
-  localStorage.setItem(LAST_KEY, String(manifest.updatedAt))
+  return {
+    bytes: zipSync(entries, { level: 6 }),
+    songCount: manifest.songs.length,
+    updatedAt: manifest.updatedAt,
+  }
+}
+
+/** Binary library package for desktop Application Support backup (no download). */
+export async function exportLibraryZipBytes(): Promise<Uint8Array> {
+  const packed = await packLibraryZipBytes()
+  return packed.bytes
+}
+
+/** Import into IndexedDB only — never prompts for a shared folder. */
+export async function importLibraryZipQuiet(file: Blob): Promise<SyncResult> {
+  const bytes = new Uint8Array(await file.arrayBuffer())
+  let unzipped: Record<string, Uint8Array>
+  try {
+    unzipped = unzipSync(bytes)
+  } catch {
+    throw new Error(t('syncZipInvalid'))
+  }
+  const files = new Map<string, Uint8Array>()
+  for (const [path, data] of Object.entries(unzipped)) files.set(path, data)
+  return importFromFileMap(files)
+}
+
+export type DesktopSyncPrefs = {
+  auto: boolean
+  folderName: string
+  mode: 'handle' | 'files'
+  lastAt: number | null
+  tombstones: Record<string, number>
+}
+
+export function collectDesktopSyncPrefs(): DesktopSyncPrefs {
+  const lastRaw = localStorage.getItem(LAST_KEY)
+  const lastAt = lastRaw ? Number(lastRaw) : NaN
+  return {
+    auto: localStorage.getItem(AUTO_KEY) === '1',
+    folderName: (localStorage.getItem(NAME_KEY) || '').trim(),
+    mode: localStorage.getItem(MODE_KEY) === 'handle' ? 'handle' : 'files',
+    lastAt: Number.isFinite(lastAt) ? lastAt : null,
+    tombstones: readTombstones(),
+  }
+}
+
+/** Restore sync metadata after a port/origin change. Directory handles still need a user re-pick. */
+export function applyDesktopSyncPrefs(prefs: Partial<DesktopSyncPrefs> | null | undefined): void {
+  if (!prefs || typeof prefs !== 'object') return
+  if (typeof prefs.auto === 'boolean') localStorage.setItem(AUTO_KEY, prefs.auto ? '1' : '0')
+  if (typeof prefs.folderName === 'string') {
+    const name = prefs.folderName.trim()
+    if (name) localStorage.setItem(NAME_KEY, name)
+  }
+  if (prefs.mode === 'handle' || prefs.mode === 'files') {
+    // Never claim a live handle after restore — demote to files until the user re-links.
+    localStorage.setItem(MODE_KEY, 'files')
+  }
+  if (typeof prefs.lastAt === 'number' && Number.isFinite(prefs.lastAt)) {
+    localStorage.setItem(LAST_KEY, String(prefs.lastAt))
+  }
+  if (prefs.tombstones && typeof prefs.tombstones === 'object') {
+    try {
+      localStorage.setItem(TOMBSTONE_KEY, JSON.stringify(prefs.tombstones))
+    } catch {
+      /* ignore quota */
+    }
+  }
+}
+
+export async function exportLibraryZip(): Promise<SyncResult> {
+  const packed = await packLibraryZipBytes()
+  downloadBlob(new Blob([new Uint8Array(packed.bytes)], { type: 'application/zip' }), 'pianosmith-library.zip')
+  localStorage.setItem(LAST_KEY, String(packed.updatedAt))
   const status = getSyncStatus()
   // ZIP is transport only — never replace the linked shared folder.
-  return { pulled: 0, pushed: manifest.songs.length, folderName: status.folderName || t('syncFolder') }
+  return { pulled: 0, pushed: packed.songCount, folderName: status.folderName || t('syncFolder') }
 }
 
 function normalizeArchivePath(path: string): string {

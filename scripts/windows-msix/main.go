@@ -129,6 +129,23 @@ func readEnvFile(dir string) map[string]string {
 	return out
 }
 
+func readStateLastPort() int {
+	data, err := os.ReadFile(filepath.Join(dataDir(), "state.json"))
+	if err != nil {
+		return 0
+	}
+	var state struct {
+		LastPort int `json:"lastPort"`
+	}
+	if err := json.Unmarshal(data, &state); err != nil {
+		return 0
+	}
+	if state.LastPort > 0 {
+		return state.LastPort
+	}
+	return 0
+}
+
 func readPreferredPort(dir string, fileEnv map[string]string) int {
 	if port := strings.TrimSpace(fileEnv["PORT"]); port != "" {
 		if n, err := strconv.Atoi(port); err == nil && n > 0 {
@@ -151,6 +168,9 @@ func readPreferredPort(dir string, fileEnv map[string]string) int {
 		if n, err := strconv.Atoi(envPort); err == nil && n > 0 {
 			return n
 		}
+	}
+	if last := readStateLastPort(); last > 0 {
+		return last
 	}
 	return defaultHTTPPort
 }

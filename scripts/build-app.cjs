@@ -381,14 +381,23 @@ DIR="$(cd "$(dirname "${dollar}{BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "${dollar}{DIR}/../.." && pwd)"
 RESOURCES="${dollar}{ROOT}/Contents/Resources"
 EXECUTABLE="${dollar}{DIR}/${APP_NAME}_original"
+STATE_JSON="${dollar}{HOME}/Library/Application Support/PianoSmith/state.json"
 PREFERRED=5173
+if [ -f "${dollar}{STATE_JSON}" ] && command -v python3 >/dev/null 2>&1; then
+  PREFERRED="$(python3 -c 'import json,sys
+try:
+ p=json.load(open(sys.argv[1])).get("lastPort")
+ print(int(p) if p else 5173)
+except Exception:
+ print(5173)' "${dollar}{STATE_JSON}" 2>/dev/null || echo 5173)"
+fi
 if [ -f "${dollar}{RESOURCES}/.env" ]; then
   set -a
   # shellcheck disable=SC1091
   . "${dollar}{RESOURCES}/.env"
   set +a
 fi
-PREFERRED="${dollar}{PORT:-5173}"
+PREFERRED="${dollar}{PORT:-${dollar}{PREFERRED}}"
 LOG_DIR="${dollar}{HOME}/Library/Logs/PianoSmith"
 mkdir -p "${dollar}{LOG_DIR}"
 LOG_FILE="${dollar}{LOG_DIR}/server.log"
@@ -474,10 +483,23 @@ import ServiceManagement
 class AppDelegate: NSObject, NSApplicationDelegate {
     var serverProcess: Process?
     var startAtLoginMenuItems: [NSMenuItem] = []
-    let preferredPort = 5173
     private let startAtLoginDefaultsKey = "startAtLogin"
     private let launchAgentLabel = "${BUNDLE_ID}.login"
     private(set) var listeningPort: Int?
+
+    /// Prefer the last successful listen port from Application Support so browser
+    /// origin (IndexedDB / sync prefs) stays stable across reinstalls.
+    var preferredPort: Int {
+        let stateURL = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/PianoSmith/state.json")
+        guard let data = try? Data(contentsOf: stateURL),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return 5173
+        }
+        if let port = obj["lastPort"] as? Int, port > 0 { return port }
+        if let port = obj["lastPort"] as? NSNumber, port.intValue > 0 { return port.intValue }
+        return 5173
+    }
 
     private var launchAgentPlistURL: URL {
         FileManager.default.homeDirectoryForCurrentUser
@@ -614,6 +636,18 @@ ${focusJxa}
         if let listening = listeningPort, !ports.contains(listening) { ports.append(listening) }
         if ports.isEmpty { ports.append(preferredPort) }
 
+        // Broad scan first (covers port bumps + localhost vs 127.0.0.1).
+        if focusExistingBrowser(at: "scan:5173") {
+            if let live = findPianoSmithPort(from: 5173) { listeningPort = live }
+            else if let first = ports.first { listeningPort = first }
+            return
+        }
+        for p in ports where p != 5173 {
+            if focusExistingBrowser(at: "scan:\\(p)") {
+                listeningPort = p
+                return
+            }
+        }
         for p in ports {
             let targets = [
                 "http://127.0.0.1:\\(p)/",
@@ -729,11 +763,15 @@ ${focusJxa}
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        // Dock click: reuse an existing tab — never open another browser window.
+        // Dock click: focus an existing PianoSmith tab when possible; otherwise open one.
+        // (allowCreate:false left the Dock dead after closing all browser windows, and also
+        // when macOS Automation permission blocked JXA tab lookup.)
         if let port = resolveLivePort() {
-            openBrowser(port: port, allowCreate: false)
+            openBrowser(port: port, allowCreate: true)
+        } else {
+            openBrowser(port: preferredPort, allowCreate: true)
         }
-        return true
+        return false
     }
 
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
@@ -781,7 +819,17 @@ ${focusJxa}
     }
 
     func findPianoSmithPort(from preferred: Int) -> Int? {
+        if isPianoSmith(port: preferred) { return preferred }
+        var seen = Set<Int>()
+        var order: [Int] = []
         for port in preferred..<(preferred + 30) {
+            if seen.insert(port).inserted { order.append(port) }
+        }
+        // Also cover the default window in case lastPort drifted above it.
+        for port in 5173..<(5173 + 30) {
+            if seen.insert(port).inserted { order.append(port) }
+        }
+        for port in order {
             if isPianoSmith(port: port) { return port }
         }
         return nil
@@ -1335,14 +1383,23 @@ NODE_ENV=production
 function writeLinuxOpenHelper(usrBinDir) {
   const openHelper = `#!/bin/sh
 # Open the local PianoSmith UI (probes /api/health for the live port).
+STATE_JSON="\${XDG_DATA_HOME:-\$HOME/.local/share}/pianosmith/state.json"
 PREFERRED=5173
+if [ -f "\$STATE_JSON" ] && command -v python3 >/dev/null 2>&1; then
+  PREFERRED="\$(python3 -c 'import json,sys
+try:
+ p=json.load(open(sys.argv[1])).get("lastPort")
+ print(int(p) if p else 5173)
+except Exception:
+ print(5173)' "\$STATE_JSON" 2>/dev/null || echo 5173)"
+fi
 if [ -f /opt/${PKG_NAME}/.env ]; then
   # shellcheck disable=SC1091
   set -a
   . /opt/${PKG_NAME}/.env
   set +a
 fi
-PREFERRED=\${PORT:-5173}
+PREFERRED=\${PORT:-\$PREFERRED}
 p=\$PREFERRED
 end=\$((PREFERRED + 29))
 while [ "\$p" -le "\$end" ]; do
@@ -1476,14 +1533,23 @@ async function packageLinux(linuxExeName) {
 
   const wrapper = `#!/bin/sh
 cd /opt/${PKG_NAME} || exit 1
+STATE_JSON="\${XDG_DATA_HOME:-\$HOME/.local/share}/pianosmith/state.json"
 PREFERRED=5173
+if [ -f "\$STATE_JSON" ] && command -v python3 >/dev/null 2>&1; then
+  PREFERRED="\$(python3 -c 'import json,sys
+try:
+ p=json.load(open(sys.argv[1])).get("lastPort")
+ print(int(p) if p else 5173)
+except Exception:
+ print(5173)' "\$STATE_JSON" 2>/dev/null || echo 5173)"
+fi
 if [ -f .env ]; then
   set -a
   # shellcheck disable=SC1091
   . ./.env
   set +a
 fi
-PREFERRED=\${PORT:-5173}
+PREFERRED=\${PORT:-\$PREFERRED}
 find_port() {
   base="\$1"
   p=\$base
@@ -1722,7 +1788,30 @@ function keepOnlyFinalArtifacts() {
   console.log('\n✅ build/ contains only final packages.')
 }
 
+/** Recompile only the Swift Dock/menu launcher (no full pkg rebuild). */
+function updateMacLauncherOnly(outPath) {
+  if (process.platform !== 'darwin') {
+    throw new Error('Swift launcher rebuild is only supported on macOS')
+  }
+  fs.mkdirSync(BUILD_DIR, { recursive: true })
+  const target = outPath || path.join(BUILD_DIR, 'PianoSmith-launcher')
+  if (!writeSwiftMacLauncher(target)) {
+    throw new Error('Swift launcher compile failed')
+  }
+  console.log(`✅ ${target}`)
+  return target
+}
+
 async function main() {
+  if (process.argv.includes('--update-mac-launcher')) {
+    const idx = process.argv.indexOf('--update-mac-launcher')
+    const out = process.argv[idx + 1] && !process.argv[idx + 1].startsWith('-')
+      ? process.argv[idx + 1]
+      : undefined
+    updateMacLauncherOnly(out)
+    return
+  }
+
   ensureDist()
   cleanBuildDir()
   runPkg()

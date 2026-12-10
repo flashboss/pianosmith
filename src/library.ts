@@ -286,6 +286,20 @@ function readAllMetas(store: IDBObjectStore): Promise<LibrarySongMeta[]> {
 }
 
 let libraryReady: Promise<void> | null = null
+let libraryMutationListener: (() => void) | null = null
+
+/** Desktop backup / sync hooks — fired after local library writes. */
+export function setLibraryMutationListener(listener: (() => void) | null): void {
+  libraryMutationListener = listener
+}
+
+function notifyLibraryChanged(): void {
+  try {
+    libraryMutationListener?.()
+  } catch {
+    /* ignore listener errors */
+  }
+}
 
 /** Warm IndexedDB on Tizen/WebView before the first library UI open. */
 export function ensureLibraryReady(): Promise<void> {
@@ -383,18 +397,20 @@ export async function updateLibrarySongFolder(id: string, folderId: string): Pro
 }
 
 export async function putLibrarySong(song: LibrarySong): Promise<LibrarySongMeta> {
-  return withDb(async (db) => {
+  const meta = await withDb(async (db) => {
     const tx = db.transaction([SONGS, PAYLOADS], 'readwrite')
-    const meta = toMeta({
+    const next = toMeta({
       ...song,
       folderId: song.folderId || ROOT_FOLDER_ID,
       bytes: song.data.byteLength,
     })
-    tx.objectStore(SONGS).put(meta)
+    tx.objectStore(SONGS).put(next)
     tx.objectStore(PAYLOADS).put(buildPayload(song))
     await txDone(tx)
-    return meta
+    return next
   })
+  notifyLibraryChanged()
+  return meta
 }
 
 export async function upsertFolder(folder: LibraryFolder): Promise<void> {
@@ -407,6 +423,7 @@ export async function upsertFolder(folder: LibraryFolder): Promise<void> {
     })
     await txDone(tx)
   })
+  notifyLibraryChanged()
 }
 
 /** Delete a folder row without emptiness checks (sync coalesce cleanup). */
@@ -417,6 +434,7 @@ export async function deleteFolderRecord(id: string): Promise<void> {
     tx.objectStore(FOLDERS).delete(id)
     await txDone(tx)
   })
+  notifyLibraryChanged()
 }
 
 export async function getSyncDirectoryHandle(): Promise<FileSystemDirectoryHandle | null> {
@@ -549,6 +567,7 @@ export async function createFolder(name: string, parentId = ROOT_FOLDER_ID): Pro
     tx.objectStore(FOLDERS).put(folder)
     await txDone(tx)
   })
+  notifyLibraryChanged()
   return folder
 }
 
@@ -556,41 +575,45 @@ export async function renameFolder(id: string, name: string): Promise<LibraryFol
   if (!id) throw new Error(t('folderInvalid'))
   const cleaned = cleanName(name)
   if (!cleaned) throw new Error(t('folderNameRequired'))
-  return withDb(async (db) => {
+  const folder = await withDb(async (db) => {
     const tx = db.transaction(FOLDERS, 'readwrite')
     const store = tx.objectStore(FOLDERS)
-    const folder = (await requestToPromise(store.get(id))) as LibraryFolder | undefined
-    if (!folder) throw new Error(t('folderNotFound'))
-    const parentId = folder.parentId || ROOT_FOLDER_ID
+    const row = (await requestToPromise(store.get(id))) as LibraryFolder | undefined
+    if (!row) throw new Error(t('folderNotFound'))
+    const parentId = row.parentId || ROOT_FOLDER_ID
     const siblings = ((await requestToPromise(store.getAll())) as LibraryFolder[]).filter(
-      (row) => row.id !== id && (row.parentId || ROOT_FOLDER_ID) === parentId,
+      (sibling) => sibling.id !== id && (sibling.parentId || ROOT_FOLDER_ID) === parentId,
     )
-    if (siblings.some((row) => row.name.toLowerCase() === cleaned.toLowerCase())) {
+    if (siblings.some((sibling) => sibling.name.toLowerCase() === cleaned.toLowerCase())) {
       throw new Error(t('folderExists'))
     }
-    folder.name = cleaned
-    folder.updatedAt = Date.now()
-    store.put(folder)
+    row.name = cleaned
+    row.updatedAt = Date.now()
+    store.put(row)
     await txDone(tx)
-    return folder
+    return row
   })
+  notifyLibraryChanged()
+  return folder
 }
 
 export async function renameLibrarySong(id: string, title: string): Promise<LibrarySongMeta> {
   const cleaned = title.replace(/[\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 180)
   if (!cleaned) throw new Error(t('songNameRequired'))
-  return withDb(async (db) => {
+  const meta = await withDb(async (db) => {
     const tx = db.transaction(SONGS, 'readwrite')
     const store = tx.objectStore(SONGS)
     const song = (await requestToPromise(store.get(id))) as LibrarySongMeta | undefined
     if (!song) throw new Error(t('songNotFound'))
     song.title = cleaned
     song.updatedAt = Date.now()
-    const meta = normalizeMeta(song)
-    store.put(meta)
+    const next = normalizeMeta(song)
+    store.put(next)
     await txDone(tx)
-    return meta
+    return next
   })
+  notifyLibraryChanged()
+  return meta
 }
 
 export async function removeFolder(id: string): Promise<void> {
@@ -604,6 +627,7 @@ export async function removeFolder(id: string): Promise<void> {
     tx.objectStore(FOLDERS).delete(id)
     await txDone(tx)
   })
+  notifyLibraryChanged()
 }
 
 export async function getLibrarySong(id: string): Promise<LibrarySong | null> {
@@ -650,14 +674,14 @@ async function prune(metaStore: IDBObjectStore, payloadStore: IDBObjectStore, ke
 export async function saveLibrarySong(input: LibrarySongInput): Promise<LibrarySongMeta> {
   const source = sourceKey(input.source)
   const now = Date.now()
-  return withDb(async (db) => {
+  const meta = await withDb(async (db) => {
     const tx = db.transaction([SONGS, PAYLOADS], 'readwrite')
     const metaStore = tx.objectStore(SONGS)
     const payloadStore = tx.objectStore(PAYLOADS)
     const existing = await findMetaBySource(metaStore, source)
     const levels = cloneLevels(input.levels)
     const sheets = cloneStoredSheets(input.sheets)
-    const meta: LibrarySongMeta = {
+    const next: LibrarySongMeta = {
       id: existing?.id || newId('song'),
       title: input.title.slice(0, 180) || 'Audio',
       kind: input.kind,
@@ -669,20 +693,22 @@ export async function saveLibrarySong(input: LibrarySongInput): Promise<LibraryS
       createdAt: existing?.createdAt || now,
       updatedAt: now,
     }
-    metaStore.put(meta)
+    metaStore.put(next)
     payloadStore.put(
       buildPayload({
-        id: meta.id,
+        id: next.id,
         data: input.data,
         notes: input.notes,
         levels: levels,
         sheets: sheets,
       }),
     )
-    await prune(metaStore, payloadStore, meta.id)
+    await prune(metaStore, payloadStore, next.id)
     await txDone(tx)
-    return meta
+    return next
   })
+  notifyLibraryChanged()
+  return meta
 }
 
 export async function moveLibrarySong(id: string, folderId: string): Promise<void> {
@@ -701,6 +727,7 @@ export async function moveLibrarySong(id: string, folderId: string): Promise<voi
     songs.put(normalizeMeta(song))
     await txDone(tx)
   })
+  notifyLibraryChanged()
 }
 
 export async function moveFolder(id: string, parentId: string): Promise<void> {
@@ -743,6 +770,7 @@ export async function moveFolder(id: string, parentId: string): Promise<void> {
     store.put(row)
     await txDone(tx)
   })
+  notifyLibraryChanged()
 }
 
 export async function removeLibrarySong(id: string): Promise<void> {
@@ -753,6 +781,7 @@ export async function removeLibrarySong(id: string): Promise<void> {
     if (db.objectStoreNames.contains(PAYLOADS)) tx.objectStore(PAYLOADS).delete(id)
     await txDone(tx)
   })
+  notifyLibraryChanged()
 }
 
 export function fileSourceKey(file: File): string {
