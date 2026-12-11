@@ -122,7 +122,7 @@
       newsMidiTitle: 'Tastiera MIDI e modalità aspetta i tasti',
       newsMidiLede:
         'Lo scorrimento può fermarsi su ogni accordo finché non suoni quei tasti — sullo stesso dispositivo, o con lo schermo sulla TV e la tastiera su un altro.',
-      news103Title: 'È arrivata PianoSmith 1.0.3',
+      news103Title: 'È arrivato PianoSmith 1.0.3',
       news103Lede:
         'App più fluida mentre trascrive le note, download dai link musicali più affidabili e installazioni desktop più chiare.',
       news103SmoothTitle: 'L’app resta utilizzabile mentre ascolta',
