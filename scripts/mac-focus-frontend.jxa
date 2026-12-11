@@ -3,9 +3,11 @@
  * Usage:
  *   osascript -l JavaScript scripts/mac-focus-frontend.jxa "http://127.0.0.1:5173/"
  *   osascript -l JavaScript scripts/mac-focus-frontend.jxa "scan:5173" "Comet" "Comet|Safari"
+ *   osascript -l JavaScript scripts/mac-focus-frontend.jxa "http://127.0.0.1:5173/" "" "" reload
  * argv[0] = url or scan:<port>
  * argv[1] = preferred browser display name (default browser)
  * argv[2] = pipe-separated running browser names to try (optional filter)
+ * argv[3] = "reload" to refresh the matched tab after focusing (post-update relaunch)
  * Prints "found" or "missing".
  *
  * Keep this calm: Chromium (Comet) desyncs tab chrome if we miniaturize,
@@ -20,6 +22,9 @@ function run(argv) {
       return String(s || '').trim()
     })
     .filter(Boolean)
+  var doReload = String(argv[3] || '')
+    .trim()
+    .toLowerCase() === 'reload'
 
   var browsers = [
     { name: 'Comet', kind: 'chromium' },
@@ -204,6 +209,24 @@ function run(argv) {
     raiseGently(appName, hint)
   }
 
+  /** Refresh so a post-install relaunch picks up the new APP_VERSION (hides Update). */
+  function reloadTab(tab, kind, tabUrl) {
+    if (!doReload || !tab) return
+    try {
+      if (typeof tab.reload === 'function') {
+        tab.reload()
+        return
+      }
+    } catch (error) {}
+    try {
+      // Chromium / Safari: re-assigning the URL reloads without opening a new tab.
+      if (tabUrl) tab.url = tabUrl
+    } catch (error) {}
+    try {
+      if (kind === 'firefox' && tabUrl) tab.url = tabUrl
+    } catch (error) {}
+  }
+
   for (var i = 0; i < browsers.length; i++) {
     var spec = browsers[i]
     if (!isRunning(spec.name)) continue
@@ -227,6 +250,7 @@ function run(argv) {
           }
           if (!matches(tabUrl)) continue
           bringForward(app, win, tabs[t], t, spec.kind, spec.name)
+          reloadTab(tabs[t], spec.kind, tabUrl)
           return 'found'
         }
       }

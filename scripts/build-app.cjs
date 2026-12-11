@@ -456,9 +456,10 @@ FOCUS_JXA="${dollar}{RESOURCES}/mac-focus-frontend.jxa"
 TARGET="http://127.0.0.1:${dollar}{READY}/"
 FOCUSED=""
 if [ -f "${dollar}{FOCUS_JXA}" ]; then
-  FOCUSED="$(/usr/bin/osascript -l JavaScript "${dollar}{FOCUS_JXA}" "${dollar}{TARGET}" 2>/dev/null || true)"
+  # Reload so a post-install relaunch picks up the new frontend (hides Update).
+  FOCUSED="$(/usr/bin/osascript -l JavaScript "${dollar}{FOCUS_JXA}" "${dollar}{TARGET}" "" "" reload 2>/dev/null || true)"
   if ! printf '%s' "${dollar}{FOCUSED}" | grep -q found; then
-    FOCUSED="$(/usr/bin/osascript -l JavaScript "${dollar}{FOCUS_JXA}" "http://localhost:${dollar}{READY}/" 2>/dev/null || true)"
+    FOCUSED="$(/usr/bin/osascript -l JavaScript "${dollar}{FOCUS_JXA}" "http://localhost:${dollar}{READY}/" "" "" reload 2>/dev/null || true)"
   fi
 fi
 if ! printf '%s' "${dollar}{FOCUSED}" | grep -q found; then
@@ -657,12 +658,15 @@ ${focusJxa}
     }
 
     /// Focus an existing tab for the local UI; return true when found.
-    private func focusExistingBrowser(at target: String) -> Bool {
+    /// When reload is true (post-install / cold launch), refresh so APP_VERSION updates.
+    private func focusExistingBrowser(at target: String, reload: Bool = false) -> Bool {
         let preferred = defaultBrowserAppName() ?? ""
         let running = runningKnownBrowserNames().joined(separator: "|")
+        var args = ["-l", "JavaScript", "-e", Self.focusJXA, target, preferred, running]
+        if reload { args.append("reload") }
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        task.arguments = ["-l", "JavaScript", "-e", Self.focusJXA, target, preferred, running]
+        task.arguments = args
         let pipe = Pipe()
         task.standardOutput = pipe
         task.standardError = FileHandle.nullDevice
@@ -694,8 +698,8 @@ ${focusJxa}
         listeningPort = port
     }
 
-    /// Focus an existing tab (gentle JXA) or open one. Used for Dock / menu — not cold launch.
-    func openBrowser(port: Int? = nil, allowCreate: Bool = true) {
+    /// Focus an existing tab (gentle JXA) or open one. Dock / menu: focus only (no reload).
+    func openBrowser(port: Int? = nil, allowCreate: Bool = true, reloadExisting: Bool = false) {
         openBrowserGeneration += 1
         let generation = openBrowserGeneration
         var ports: [Int] = []
@@ -704,14 +708,15 @@ ${focusJxa}
         if let listening = listeningPort, !ports.contains(listening) { ports.append(listening) }
         if ports.isEmpty { ports.append(preferredPort) }
         let portList = ports
+        let reload = reloadExisting
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self else { return }
             var focusedPort: Int? = nil
             // One probe per live port — avoid hammering Chromium with repeated JXA passes.
             for p in portList {
-                if self.focusExistingBrowser(at: "http://127.0.0.1:\\(p)/")
-                    || self.focusExistingBrowser(at: "http://localhost:\\(p)/") {
+                if self.focusExistingBrowser(at: "http://127.0.0.1:\\(p)/", reload: reload)
+                    || self.focusExistingBrowser(at: "http://localhost:\\(p)/", reload: reload) {
                     focusedPort = p
                     break
                 }
@@ -729,10 +734,10 @@ ${focusJxa}
         }
     }
 
-    /// Cold start: only open the URL. Do not run focus JXA (it fights Comet's tab UI).
+    /// Cold start / post-pkg relaunch: reuse + reload the existing tab when present.
     func openBrowserOnLaunch(port: Int) {
         listeningPort = port
-        createBrowserTab(port: port)
+        openBrowser(port: port, allowCreate: true, reloadExisting: true)
     }
 
     @objc func openInBrowser(_ sender: Any?) {

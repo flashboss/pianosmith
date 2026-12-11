@@ -2,13 +2,14 @@ import { t } from './i18n'
 
 const GITHUB_REPO = 'flashboss/pianosmith'
 const RELEASES_URL = `https://github.com/${GITHUB_REPO}/releases`
-const CACHE_KEY = 'pianosmith.updateCheck.v3'
+const CACHE_KEY = 'pianosmith.updateCheck.v4'
 /** Cleared on startup — older builds wrongly hid the button after download click. */
 const LEGACY_DISMISS_KEYS = [
   'pianosmith.updateDismissed',
   'pianosmith.updateDismissed.session',
   'pianosmith.updateCheck.v1',
   'pianosmith.updateCheck.v2',
+  'pianosmith.updateCheck.v3',
 ]
 const CACHE_MS = 6 * 60 * 60 * 1000
 
@@ -23,7 +24,8 @@ const ASSET_PATTERNS: Record<string, RegExp[]> = {
   'linux-deb': [/pianosmith_[0-9.]+_amd64\.deb$/i],
   'linux-rpm': [/pianosmith-[0-9.]+-1\.x86_64\.rpm$/i],
   linux: [/pianosmith_[0-9.]+_amd64\.deb$/i, /pianosmith-[0-9.]+-1\.x86_64\.rpm$/i],
-  android: [/PianoSmith-[0-9.]+\.aab$/i],
+  // Sideload installs need the APK; AAB is Play Console only.
+  android: [/PianoSmith-[0-9.]+\.apk$/i, /PianoSmith-[0-9.]+\.aab$/i],
   tizen: [/PianoSmith-[0-9.]+\.wgt$/i],
 }
 
