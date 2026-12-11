@@ -21,7 +21,8 @@
     "android:aab": "node scripts/package-android-aab.mjs",
     "android:add": "npm run build && npx cap add android",
     "android:sync": "npm run build && npx cap sync android",
-    "android:open": "npx cap open android"
+    "android:open": "npx cap open android",
+    "android:package": "node scripts/package-android-aab.mjs"
   },
   "pkg": {
     "scripts": [
@@ -71,7 +72,7 @@
         "npm run build",
         "npm run build:desktop",
         "npm run tizen:package",
-        "npm run android:aab -- --skip-pwa-validation"
+        "npm run android:aab -- --skip-build"
       ]
     }
   },
@@ -84,7 +85,6 @@
     "vexflow": "^5.0.0"
   },
   "devDependencies": {
-    "@bubblewrap/cli": "^1.28.1",
     "@capacitor/android": "^6.2.0",
     "@capacitor/cli": "^6.2.0",
     "@capacitor/core": "^6.2.0",

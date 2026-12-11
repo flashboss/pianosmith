@@ -1,14 +1,12 @@
-# PianoSmith Android TWA
+# Retired: Android TWA (Bubblewrap)
 
-Trusted Web Activity shell (Google Bubblewrap) that produces a Play Store **App Bundle** (`.aab`).
+PianoSmith Android is now a **Capacitor** app in `../android/`.
 
-Same approach as MyHomeGames Web (`npm run android:aab`).
+Do not build Bubblewrap / Trusted Web Activity packages against `pianosmith.vige.it` — that host is the marketing site only; the product UI runs locally (desktop app or Capacitor).
 
 ```bash
+npm run android:sync
 npm run android:aab
-npm run android:aab -- --start-url=https://pianosmith.vige.it/
-npm run android:aab -- --skip-pwa-validation
 ```
 
-Requires **JDK 17**. First run creates `android.keystore` and `.keystore-password` (gitignored).
-Deploy `assetlinks.json` to `https://<host>/.well-known/assetlinks.json` for fullscreen TWA.
+See the Android section in the root README.

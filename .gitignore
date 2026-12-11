@@ -21,7 +21,10 @@ android/local.properties
 capacitor.config.ts.bak
 .tmp-hand*.png
 
-# Android TWA / Bubblewrap (generated project + signing secrets)
-android-twa/**
-!android-twa/README.md
-!android-twa/twa-manifest.json
+# Capacitor Android signing (never commit secrets)
+android/keystore.properties
+android/*.keystore
+android/*.jks
+
+# Legacy Bubblewrap TWA output (retired — Android is Capacitor now)
+android-twa/

@@ -39,7 +39,7 @@ Phones and TVs on the same LAN should set **Server** in the app to `http://<your
 | `PianoSmith-*-win-x64.zip` | Windows x64 (portable) |
 | `PianoSmith-*-win-x64.msix` | Windows x64 (MSIX sideload; install `.cer` first) |
 | `PianoSmith-*.wgt` | Samsung Tizen TV |
-| `PianoSmith-*.aab` | Android Play Store (TWA) |
+| `PianoSmith-*.aab` | Android Play Store (Capacitor) |
 
 ```bash
 # Put a GitHub token with repo scope in .env:
@@ -51,11 +51,12 @@ npm run release -- --increment=major
 npm run build:desktop           # desktop packages only (into build/)
 npm run build:win-msix          # Windows MSIX (+ .cer) into build/
 npm run tizen:package           # .wgt into build/
-npm run android:aab             # .aab into build/ (needs JDK 17)
+npm run android:aab             # Capacitor .aab into build/ (needs JDK 17 + signing)
 npm run tizen:deploy -- --tv=192.168.0.165
 ```
 
-Requires a clean git tree, macOS for `.pkg` builds, and `rpmbuild` for `.rpm` (`brew install rpm`). Desktop packages need **yt-dlp** and **ffmpeg** on the user’s PATH for shared links. AAB uses Bubblewrap like MyHomeGames Web (`android-twa/`).
+Requires a clean git tree, macOS for `.pkg` builds, and `rpmbuild` for `.rpm` (`brew install rpm`). Desktop packages need **yt-dlp** and **ffmpeg** on the user’s PATH for shared links. The Android `.aab` is a **Capacitor** app that embeds the local web UI (`dist/`), not the marketing site.
+
 
 ## Samsung Tizen TV
 
@@ -95,19 +96,22 @@ Both devices must use the **same Server** (`http://<lan-host>:<port>` while `npm
 
 ## Android
 
-The same web app is a Capacitor project.
+Android is a **Capacitor** app (`android/`). It ships the built web UI from `dist/` inside a native shell — there is no hosted web app URL (the public site is marketing only).
 
 ```bash
-npm run android:add    # first time
-npm run android:sync
-npm run android:open
+npm run android:add     # first time only (creates android/)
+npm run android:sync    # vite build + cap sync
+npm run android:open    # Android Studio
+npm run android:aab     # signed Play Bundle → build/PianoSmith-<version>.aab
 ```
 
-Build and run from Android Studio. On the phone, file and MIDI import work offline. For a shared link, set the server field to the computer running `npm run dev`.
+`android:aab` needs **JDK 17** and signing via `android/keystore.properties` (or `ANDROID_KEYSTORE_*` env vars). A one-time migrate from the old TWA key is supported if `android-twa/android.keystore` still exists locally.
 
-The APK is an Android **share target**: from YouTube, Spotify, Chrome, etc., use **Share → PianoSmith** to open the shared URL in the app and start transcription (needs a reachable local link server for non-file URLs).
+On the phone, file and MIDI import work offline. For a shared link, set **Server** to the computer running `npm run dev` / the desktop app.
 
-The local web app is also a **PWA** with [Web Share Target](https://developer.mozilla.org/en-US/docs/Web/Manifest/share_target): install it from Chrome on Android while serving from your computer (**Install app** / Add to Home screen), then share a link into PianoSmith.
+The app is an Android **share target**: from YouTube, Spotify, Chrome, etc., use **Share → PianoSmith** (needs a reachable local link server for non-file URLs).
+
+You can still install a **PWA** from Chrome against the LAN server (**Install app** / Add to Home screen) with the same [Web Share Target](https://developer.mozilla.org/en-US/docs/Web/Manifest/share_target).
 
 ## Keys
 
