@@ -2,7 +2,7 @@ import { t } from './i18n'
 
 const GITHUB_REPO = 'flashboss/pianosmith'
 const RELEASES_URL = `https://github.com/${GITHUB_REPO}/releases`
-const CACHE_KEY = 'pianosmith.updateCheck.v4'
+const CACHE_KEY = 'pianosmith.updateCheck.v5'
 /** Cleared on startup — older builds wrongly hid the button after download click. */
 const LEGACY_DISMISS_KEYS = [
   'pianosmith.updateDismissed',
@@ -10,6 +10,7 @@ const LEGACY_DISMISS_KEYS = [
   'pianosmith.updateCheck.v1',
   'pianosmith.updateCheck.v2',
   'pianosmith.updateCheck.v3',
+  'pianosmith.updateCheck.v4',
 ]
 const CACHE_MS = 6 * 60 * 60 * 1000
 
@@ -24,8 +25,8 @@ const ASSET_PATTERNS: Record<string, RegExp[]> = {
   'linux-deb': [/pianosmith_[0-9.]+_amd64\.deb$/i],
   'linux-rpm': [/pianosmith-[0-9.]+-1\.x86_64\.rpm$/i],
   linux: [/pianosmith_[0-9.]+_amd64\.deb$/i, /pianosmith-[0-9.]+-1\.x86_64\.rpm$/i],
-  // Sideload installs need the APK; AAB is Play Console only.
-  android: [/PianoSmith-[0-9.]+\.apk$/i, /PianoSmith-[0-9.]+\.aab$/i],
+  // Phone sideload only — never the Play .aab.
+  android: [/PianoSmith-[0-9.]+\.apk$/i],
   tizen: [/PianoSmith-[0-9.]+\.wgt$/i],
 }
 
@@ -160,6 +161,14 @@ function findAssetForOs(assets: GithubAsset[], os: string): GithubAsset | null {
   return null
 }
 
+/** Direct GitHub asset URL for Android sideload (never .aab / release page). */
+function androidApkDownloadUrl(version: string, assets: GithubAsset[]): string {
+  const tag = version.replace(/^v/i, '')
+  const fromApi = assets.find((a) => /^PianoSmith-[0-9.]+\.apk$/i.test(a.name))
+  if (fromApi?.browser_download_url) return fromApi.browser_download_url
+  return `https://github.com/${GITHUB_REPO}/releases/download/v${tag}/PianoSmith-${tag}.apk`
+}
+
 function clearLegacyDismiss(): void {
   for (const key of LEGACY_DISMISS_KEYS) {
     try {
@@ -217,7 +226,17 @@ function openUpdateDownload(event: MouseEvent): void {
   // Never hide on click/download — only after a relaunch with a newer APP_VERSION.
   event.preventDefault()
   event.stopPropagation()
-  const href = announcedHref || RELEASES_URL
+  let href = announcedHref || RELEASES_URL
+  // Hard-guard: Android updates must never open an .aab or the release HTML page.
+  if (isAndroidClient()) {
+    const ver = announcedLatest || APP_VERSION
+    if (!/\.apk([?#]|$)/i.test(href)) {
+      href = androidApkDownloadUrl(ver, [])
+    }
+    // Same-document navigation hits the system download manager more reliably than window.open.
+    location.assign(href)
+    return
+  }
   try {
     window.open(href, '_blank', 'noopener,noreferrer')
   } catch {
@@ -272,9 +291,12 @@ async function fetchLatestUpdate(): Promise<CachedUpdate> {
     .replace(/^v/i, '')
   if (!latest) throw new Error('Missing release tag')
   const newer = isNewerVersion(latest, APP_VERSION)
+  const assets = release.assets || []
   let href = release.html_url || `${RELEASES_URL}/tag/v${latest}`
-  if (newer && os !== 'ios') {
-    const asset = findAssetForOs(release.assets || [], os)
+  if (newer && os === 'android') {
+    href = androidApkDownloadUrl(latest, assets)
+  } else if (newer && os !== 'ios') {
+    const asset = findAssetForOs(assets, os)
     if (asset?.browser_download_url) href = asset.browser_download_url
   }
   return {
