@@ -66,9 +66,22 @@ function parseSemverToVersionCode(version) {
   return Number(m[1]) * 10000 + Number(m[2]) * 100 + Number(m[3])
 }
 
+function isJdk17Home(home) {
+  if (!home || !existsSync(join(home, 'bin', 'java'))) return false
+  const ver = spawnSync(join(home, 'bin', 'java'), ['-version'], { encoding: 'utf8' })
+  const text = `${ver.stderr || ''}${ver.stdout || ''}`
+  return /version "17[.\"]/.test(text) || /openjdk version "17/.test(text)
+}
+
 function findJdk17Home() {
   const candidates = []
   if (process.env.JAVA_HOME) candidates.push(process.env.JAVA_HOME)
+
+  const javaHome17 = spawnSync('/usr/libexec/java_home', ['-v', '17'], { encoding: 'utf8' })
+  if (javaHome17.status === 0 && javaHome17.stdout?.trim()) {
+    candidates.push(javaHome17.stdout.trim())
+  }
+
   const brew = spawnSync('brew', ['--prefix', 'openjdk@17'], { encoding: 'utf8' })
   if (brew.status === 0 && brew.stdout?.trim()) {
     const base = brew.stdout.trim()
@@ -78,12 +91,21 @@ function findJdk17Home() {
   candidates.push(
     '/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home',
     '/usr/local/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home',
+    '/Library/Java/JavaVirtualMachines/jdk-17.0.1.jdk/Contents/Home',
+    '/Library/Java/JavaVirtualMachines/temurin-17.jdk/Contents/Home',
   )
+
+  // Scan JVMs folder for any 17.x install.
+  const jvmRoot = '/Library/Java/JavaVirtualMachines'
+  if (existsSync(jvmRoot)) {
+    for (const name of readdirSync(jvmRoot)) {
+      if (!/17/.test(name)) continue
+      candidates.push(join(jvmRoot, name, 'Contents/Home'))
+    }
+  }
+
   for (const home of candidates) {
-    if (!home || !existsSync(join(home, 'bin', 'java'))) continue
-    const ver = spawnSync(join(home, 'bin', 'java'), ['-version'], { encoding: 'utf8' })
-    const text = `${ver.stderr || ''}${ver.stdout || ''}`
-    if (/\b17\b/.test(text) || /version "17/.test(text)) return home
+    if (isJdk17Home(home)) return home
   }
   return null
 }
