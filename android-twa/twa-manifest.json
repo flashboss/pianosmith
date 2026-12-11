@@ -20,8 +20,8 @@
     "path": "./android.keystore",
     "alias": "android"
   },
-  "appVersionCode": 10015,
-  "appVersionName": "1.0.15",
+  "appVersionCode": 10016,
+  "appVersionName": "1.0.16",
   "webManifestUrl": "https://raw.githubusercontent.com/flashboss/pianosmith/main/public/manifest.webmanifest",
   "fallbackType": "customtabs",
   "features": {},
@@ -41,5 +41,5 @@
   "fileHandlers": [],
   "launchHandlerClientMode": "",
   "generatorApp": "bubblewrap-cli",
-  "appVersion": "1.0.15"
+  "appVersion": "1.0.16"
 }
