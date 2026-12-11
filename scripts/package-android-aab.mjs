@@ -104,14 +104,31 @@ function findAndroidSdkHome() {
     ...fromEnv,
     join(homedir(), 'Library/Android/sdk'),
     join(homedir(), 'Android/Sdk'),
+    // Homebrew cask android-commandlinetools default root (not a formula — brew --prefix fails).
+    '/opt/homebrew/share/android-commandlinetools',
+    '/usr/local/share/android-commandlinetools',
     '/usr/local/share/android-sdk',
     '/opt/android-sdk',
   ]
-  const brewPrefix = spawnSync('brew', ['--prefix', 'android-commandlinetools'], {
-    encoding: 'utf8',
-  })
-  if (brewPrefix.status === 0 && brewPrefix.stdout?.trim()) {
-    candidates.push(brewPrefix.stdout.trim())
+  // If sdkmanager is on PATH (Homebrew shim), resolve the SDK root next to cmdline-tools.
+  const whichSdk = spawnSync('which', ['sdkmanager'], { encoding: 'utf8' })
+  const sdkmanagerBin = whichSdk.stdout?.trim()
+  if (whichSdk.status === 0 && sdkmanagerBin) {
+    try {
+      const real = spawnSync('realpath', [sdkmanagerBin], { encoding: 'utf8' })
+      const realPath = (real.status === 0 ? real.stdout : sdkmanagerBin)?.trim()
+      // .../cmdline-tools/latest/bin/sdkmanager → SDK root two or three levels up.
+      if (realPath) {
+        let dir = dirname(realPath) // bin
+        dir = dirname(dir) // latest or cmdline-tools
+        if (dir.endsWith('/latest') || dir.endsWith('\\latest')) dir = dirname(dir)
+        if (dir.endsWith('/cmdline-tools') || dir.endsWith('\\cmdline-tools')) {
+          candidates.push(dirname(dir))
+        }
+      }
+    } catch {
+      /* ignore */
+    }
   }
   for (const dir of candidates) {
     if (looksLikeAndroidSdk(dir)) return dir
@@ -246,9 +263,8 @@ function main() {
         'Install one of:\n' +
         '  1) Android Studio (recommended), then open the android/ project once, or\n' +
         '  2) brew install --cask android-commandlinetools\n' +
-        '     then:\n' +
-        '       export ANDROID_HOME="$HOME/Library/Android/sdk"\n' +
-        '       mkdir -p "$ANDROID_HOME"\n' +
+        '     then (Homebrew SDK root is usually /opt/homebrew/share/android-commandlinetools):\n' +
+        '       export ANDROID_HOME="/opt/homebrew/share/android-commandlinetools"\n' +
         '       sdkmanager --sdk_root="$ANDROID_HOME" \\\n' +
         '         "platform-tools" "platforms;android-34" "build-tools;34.0.0"\n' +
         '       yes | sdkmanager --sdk_root="$ANDROID_HOME" --licenses\n',
