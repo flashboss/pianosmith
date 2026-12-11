@@ -694,28 +694,7 @@ ${focusJxa}
         listeningPort = port
     }
 
-    /// Activate the default browser so Mission Control can leave PianoSmith's Space.
-    private func activateDefaultBrowser() {
-        let name = defaultBrowserAppName()
-        for app in NSWorkspace.shared.runningApplications {
-            let matchName = browserName(forBundleId: app.bundleIdentifier) ?? app.localizedName
-            if let name, matchName == name {
-                app.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
-                return
-            }
-            if name == nil, let matchName, browserBundleNames.values.contains(matchName) {
-                app.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
-                return
-            }
-        }
-        guard let probe = URL(string: "https://example.com"),
-              let appURL = NSWorkspace.shared.urlForApplication(toOpen: probe) else { return }
-        let config = NSWorkspace.OpenConfiguration()
-        config.activates = true
-        NSWorkspace.shared.openApplication(at: appURL, configuration: config)
-    }
-
-    /// Focus a tab for the live PianoSmith port. Optionally open a new tab/window.
+    /// Focus an existing tab (gentle JXA) or open one. Used for Dock / menu — not cold launch.
     func openBrowser(port: Int? = nil, allowCreate: Bool = true) {
         openBrowserGeneration += 1
         let generation = openBrowserGeneration
@@ -729,37 +708,31 @@ ${focusJxa}
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self else { return }
             var focusedPort: Int? = nil
-            // Only the live PianoSmith port(s) — a broad 5173.. scan also hits other apps.
+            // One probe per live port — avoid hammering Chromium with repeated JXA passes.
             for p in portList {
-                let targets = [
-                    "http://127.0.0.1:\\(p)/",
-                    "http://localhost:\\(p)/",
-                    "scan:\\(p)",
-                ]
-                var hit = false
-                for target in targets {
-                    if self.focusExistingBrowser(at: target) {
-                        focusedPort = p
-                        hit = true
-                        break
-                    }
+                if self.focusExistingBrowser(at: "http://127.0.0.1:\\(p)/")
+                    || self.focusExistingBrowser(at: "http://localhost:\\(p)/") {
+                    focusedPort = p
+                    break
                 }
-                if hit { break }
             }
 
             DispatchQueue.main.async {
                 guard generation == self.openBrowserGeneration else { return }
                 if let focusedPort {
                     self.listeningPort = focusedPort
-                    // JXA already selected the tab; activating the browser helps macOS
-                    // switch away from PianoSmith's current Space/desktop.
-                    self.activateDefaultBrowser()
                     return
                 }
                 guard allowCreate else { return }
                 self.createBrowserTab(port: portList[0])
             }
         }
+    }
+
+    /// Cold start: only open the URL. Do not run focus JXA (it fights Comet's tab UI).
+    func openBrowserOnLaunch(port: Int) {
+        listeningPort = port
+        createBrowserTab(port: port)
     }
 
     @objc func openInBrowser(_ sender: Any?) {
@@ -854,13 +827,13 @@ ${focusJxa}
                     return
                 }
                 self.listeningPort = port
-                self.openBrowser(port: port)
+                self.openBrowserOnLaunch(port: port)
             }
         }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        // Dock click: focus the existing PianoSmith browser tab; if none, open a new one.
+        // Dock click: gentle focus of an existing tab, otherwise open one.
         openBrowser(port: resolveLivePort() ?? preferredPort, allowCreate: true)
         return false
     }

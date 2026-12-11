@@ -1,5 +1,5 @@
 /**
- * JXA: focus an existing browser tab for the PianoSmith local UI.
+ * JXA: gently focus an existing browser tab for the PianoSmith local UI.
  * Usage:
  *   osascript -l JavaScript scripts/mac-focus-frontend.jxa "http://127.0.0.1:5173/"
  *   osascript -l JavaScript scripts/mac-focus-frontend.jxa "scan:5173" "Comet" "Comet|Safari"
@@ -8,10 +8,8 @@
  * argv[2] = pipe-separated running browser names to try (optional filter)
  * Prints "found" or "missing".
  *
- * Space switching: AXRaise alone often stays on the current Mission Control
- * desktop. We match the exact window (never fall back to window 1 on this
- * Space), then click the browser's Dock icon — that is what makes macOS
- * jump to the desktop/display hosting that window.
+ * Keep this calm: Chromium (Comet) desyncs tab chrome if we miniaturize,
+ * toggle visibility, or hammer Dock AXPress. Select the tab + activate + AXRaise.
  */
 function run(argv) {
   var arg = String(argv[0] || '').trim()
@@ -113,12 +111,6 @@ function run(argv) {
     return false
   }
 
-  function sleep(seconds) {
-    try {
-      delay(seconds)
-    } catch (error) {}
-  }
-
   function windowTitle(win) {
     try {
       return String(win.name() || '')
@@ -127,20 +119,6 @@ function run(argv) {
       return String(win.title() || '')
     } catch (error) {}
     return ''
-  }
-
-  function readBounds(win) {
-    try {
-      var b = win.bounds()
-      if (!b) return null
-      if (typeof b === 'object' && b.x !== undefined) {
-        return { x: Number(b.x), y: Number(b.y), w: Number(b.width), h: Number(b.height) }
-      }
-      if (b.length >= 4) {
-        return { x: Number(b[0]), y: Number(b[1]), w: Number(b[2] - b[0]), h: Number(b[3] - b[1]) }
-      }
-    } catch (error) {}
-    return null
   }
 
   function normalize(s) {
@@ -162,27 +140,6 @@ function run(argv) {
     return false
   }
 
-  function seWindowPosition(seWin) {
-    try {
-      var pos = seWin.position()
-      var size = seWin.size()
-      if (pos && size) {
-        return {
-          x: Number(pos[0] !== undefined ? pos[0] : pos.x),
-          y: Number(pos[1] !== undefined ? pos[1] : pos.y),
-          w: Number(size[0] !== undefined ? size[0] : size.width),
-          h: Number(size[1] !== undefined ? size[1] : size.height),
-        }
-      }
-    } catch (error) {}
-    return null
-  }
-
-  function boundsClose(a, b) {
-    if (!a || !b) return false
-    return Math.abs(a.x - b.x) < 40 && Math.abs(a.y - b.y) < 40
-  }
-
   function axRaise(seWin) {
     try {
       seWin.actions.byName('AXRaise').perform()
@@ -193,89 +150,15 @@ function run(argv) {
     } catch (error2) {}
   }
 
-  /** Click the browser Dock tile — macOS switches to the Space that owns its windows. */
-  function clickDockIcon(appName) {
-    try {
-      var dock = Application('System Events').processes.byName('Dock')
-      var lists = [].slice.call(dock.lists())
-      var needle = normalize(appName)
-      for (var li = 0; li < lists.length; li++) {
-        var items = []
-        try {
-          items = [].slice.call(lists[li].uiElements())
-        } catch (error) {
-          continue
-        }
-        for (var i = 0; i < items.length; i++) {
-          var labels = []
-          try {
-            labels.push(String(items[i].description() || ''))
-          } catch (error) {}
-          try {
-            labels.push(String(items[i].title() || ''))
-          } catch (error) {}
-          try {
-            labels.push(String(items[i].name() || ''))
-          } catch (error) {}
-          var hit = false
-          for (var L = 0; L < labels.length; L++) {
-            var lab = normalize(labels[L])
-            if (!lab) continue
-            if (lab === needle || lab.indexOf(needle) === 0 || lab.indexOf(needle + ' ') >= 0) {
-              hit = true
-              break
-            }
-          }
-          if (!hit) continue
-          try {
-            items[i].actions.byName('AXPress').perform()
-          } catch (error) {
-            try {
-              items[i].click()
-            } catch (error2) {}
-          }
-          return true
-        }
-      }
-    } catch (error) {}
-    // Fallback: LaunchServices activate (still helps some Space transitions).
-    try {
-      Application(appName).activate()
-    } catch (error) {}
-    try {
-      var appPath = Application('System Events')
-        .applicationProcesses.byName(appName)
-        .applicationFile()
-        .posixPath()
-      if (appPath) {
-        var app = Application.currentApplication()
-        app.includeStandardAdditions = true
-        app.doShellScript('open -a ' + JSON.stringify(appPath))
-      }
-    } catch (error) {
-      try {
-        var app2 = Application.currentApplication()
-        app2.includeStandardAdditions = true
-        app2.doShellScript('open -a ' + JSON.stringify(appName))
-      } catch (error2) {}
-    }
-    return false
-  }
-
-  /**
-   * Raise the *matched* window across Spaces/displays.
-   * Never falls back to "first window" — that is usually the one on the current Space.
-   */
-  function raiseAcrossSpaces(appName, hintTitle, hintBounds) {
+  /** Soft raise: match window by title, AXRaise once, activate app. No Dock spam. */
+  function raiseGently(appName, hintTitle) {
     try {
       var proc = Application('System Events').processes.byName(appName)
+      try {
+        proc.frontmost = true
+      } catch (error) {}
+      if (!hintTitle) return
       var sw = [].slice.call(proc.windows())
-      if (!sw.length) {
-        clickDockIcon(appName)
-        return
-      }
-      var target = null
-      var titleHits = []
       for (var i = 0; i < sw.length; i++) {
         var name = ''
         try {
@@ -283,48 +166,11 @@ function run(argv) {
         } catch (error) {
           continue
         }
-        if (hintTitle && titlesMatch(name, hintTitle)) titleHits.push(sw[i])
+        if (!titlesMatch(name, hintTitle)) continue
+        axRaise(sw[i])
+        return
       }
-      if (titleHits.length === 1) {
-        target = titleHits[0]
-      } else if (titleHits.length > 1 && hintBounds) {
-        for (var t = 0; t < titleHits.length; t++) {
-          if (boundsClose(seWindowPosition(titleHits[t]), hintBounds)) {
-            target = titleHits[t]
-            break
-          }
-        }
-        if (!target) target = titleHits[0]
-      } else if (hintBounds) {
-        for (var j = 0; j < sw.length; j++) {
-          if (boundsClose(seWindowPosition(sw[j]), hintBounds)) {
-            target = sw[j]
-            break
-          }
-        }
-      }
-
-      if (target) {
-        try {
-          proc.frontmost = true
-        } catch (error) {}
-        axRaise(target)
-        sleep(0.08)
-        axRaise(target)
-      }
-
-      // Dock click is what actually switches Mission Control Space / display.
-      clickDockIcon(appName)
-      sleep(0.15)
-      if (target) {
-        try {
-          proc.frontmost = true
-        } catch (error) {}
-        axRaise(target)
-      }
-    } catch (error) {
-      clickDockIcon(appName)
-    }
+    } catch (error) {}
   }
 
   function bringForward(app, win, tab, tabIndex, kind, appName) {
@@ -337,40 +183,25 @@ function run(argv) {
       }
     } catch (error) {}
 
-    // Force the window out of minimized / other-Space limbo.
-    try {
-      win.miniaturized = true
-    } catch (error) {}
-    sleep(0.05)
     try {
       win.miniaturized = false
     } catch (error) {}
     try {
-      win.visible = false
-    } catch (error) {}
-    sleep(0.05)
-    try {
-      win.visible = true
-    } catch (error) {}
-
-    try {
       win.index = 1
     } catch (error) {}
 
-    sleep(0.08)
     var hint = windowTitle(win)
     try {
       if (!hint && tab) {
         hint = String(tab.name ? tab.name() : '') || String(tab.title ? tab.title() : '')
       }
     } catch (error) {}
-    var bounds = readBounds(win)
 
     try {
       app.activate()
     } catch (error) {}
 
-    raiseAcrossSpaces(appName, hint, bounds)
+    raiseGently(appName, hint)
   }
 
   for (var i = 0; i < browsers.length; i++) {
@@ -378,7 +209,6 @@ function run(argv) {
     if (!isRunning(spec.name)) continue
     try {
       var app = Application(spec.name)
-      // every window — including other Spaces / displays (Chromium exposes them).
       var windows = [].slice.call(app.windows())
       for (var w = 0; w < windows.length; w++) {
         var win = windows[w]
