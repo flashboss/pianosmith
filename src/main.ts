@@ -602,13 +602,13 @@ function fmt(time: number) {
   return `${minutes}:${seconds.toString().padStart(2, '0')}`
 }
 
-function toast(message: string) {
+function toast(message: string, ms = 4600) {
   toastEl.hidden = false
   toastEl.textContent = message
   window.clearTimeout(toastTimer)
   toastTimer = window.setTimeout(() => {
     toastEl.hidden = true
-  }, 4600)
+  }, ms)
 }
 
 function setStatus(text: string, ratio: number | null) {
@@ -1004,7 +1004,9 @@ function renderSyncStatus(status: SyncStatus = getSyncStatus()) {
   librarySyncBridgeHostBtn.disabled = librarySyncBusy || libraryBridgePulling
   librarySyncBridgeSendBtn.disabled = librarySyncBusy || libraryBridgePulling
   librarySyncBridgeStopBtn.disabled = !libraryBridge.listening && !libraryBridge.code
-  if (libraryBridge.listening) renderSyncBridgeStatus('listen')
+  // Keep "receiving…" visible while pull runs — pings/polls must not overwrite it.
+  if (libraryBridgePulling) renderSyncBridgeStatus('package')
+  else if (libraryBridge.listening) renderSyncBridgeStatus('listen')
 }
 
 async function pullLibraryBridge(code: string) {
@@ -1012,11 +1014,16 @@ async function pullLibraryBridge(code: string) {
   libraryBridgePulling = true
   renderSyncStatus()
   renderSyncBridgeStatus('package')
+  toast(t('syncBridgeReceiving'), 120_000)
   try {
     const result = await libraryBridge.pullLibrary(code)
     await refreshLibraryButton()
     if (!libraryModal.hidden) await renderLibraryBrowser()
-    if (result.pulled > 0) toast(t('syncBridgeReceived', { n: result.pulled }))
+    toast(
+      result.pulled > 0
+        ? t('syncBridgeReceived', { n: result.pulled })
+        : t('syncBridgeReceivedNone'),
+    )
     renderSyncBridgeStatus(libraryBridge.listening ? 'ready' : 'idle')
   } catch (error) {
     libraryBridge.clearPendingPull()
@@ -1843,7 +1850,10 @@ librarySyncAuto.addEventListener('change', () => {
 })
 
 libraryBridge.setHandlers({
-  onStatus: (kind) => renderSyncBridgeStatus(kind),
+  onStatus: (kind) => {
+    if (libraryBridgePulling && (kind === 'ready' || kind === 'listen' || kind === 'hello')) return
+    renderSyncBridgeStatus(kind)
+  },
   onReady: (code) => {
     void pullLibraryBridge(code)
   },
