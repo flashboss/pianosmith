@@ -1,12 +1,14 @@
 #!/usr/bin/env node
 /**
- * Build a Play Store Android App Bundle (.aab) from the Capacitor project.
+ * Build Capacitor Android release artifacts (.aab for Play + .apk for sideload).
  *
  * Usage:
  *   npm run android:aab
  *   npm run android:aab -- --out=build/PianoSmith-1.0.16.aab
  *   npm run android:aab -- --skip-build   # reuse existing dist/; still runs cap sync
  *   npm run android:aab -- --skip-sync    # skip build + cap sync (android/ already synced)
+ *
+ * Also writes build/PianoSmith-<version>.apk (same signing as the AAB).
  *
  * Signing (first match wins):
  *   - android/keystore.properties (storeFile, storePassword, keyAlias, keyPassword)
@@ -143,15 +145,33 @@ function resolveSigning() {
   return null
 }
 
-function findBuiltAab() {
-  const outDir = join(androidDir, 'app', 'build', 'outputs', 'bundle', 'release')
-  const preferred = join(outDir, 'app-release.aab')
+function findBuiltArtifact(outDir, preferredName, ext) {
+  const preferred = join(outDir, preferredName)
   if (existsSync(preferred)) return preferred
   if (!existsSync(outDir)) return null
   for (const name of readdirSync(outDir)) {
-    if (name.endsWith('.aab')) return join(outDir, name)
+    if (name.endsWith(ext)) return join(outDir, name)
   }
   return null
+}
+
+function findBuiltAab() {
+  return findBuiltArtifact(
+    join(androidDir, 'app', 'build', 'outputs', 'bundle', 'release'),
+    'app-release.aab',
+    '.aab',
+  )
+}
+
+function findBuiltApk() {
+  // Prefer universal / plain release APK over split outputs.
+  const apkDir = join(androidDir, 'app', 'build', 'outputs', 'apk', 'release')
+  const preferredNames = ['app-release.apk', 'app-release-unsigned.apk']
+  for (const name of preferredNames) {
+    const p = join(apkDir, name)
+    if (existsSync(p)) return p
+  }
+  return findBuiltArtifact(apkDir, 'app-release.apk', '.apk')
 }
 
 function main() {
@@ -161,7 +181,10 @@ function main() {
   }
 
   const version = packageJson.version
-  const out = resolve(argValue('out', join(root, 'build', `PianoSmith-${version}.aab`)))
+  const outAab = resolve(argValue('out', join(root, 'build', `PianoSmith-${version}.aab`)))
+  const outApk = resolve(
+    argValue('out-apk', join(root, 'build', `PianoSmith-${version}.apk`)),
+  )
 
   const jdk17 = findJdk17Home()
   const env = { ...process.env }
@@ -198,18 +221,27 @@ function main() {
   }
 
   const gradlew = process.platform === 'win32' ? 'gradlew.bat' : './gradlew'
-  runOrDie(gradlew, ['bundleRelease'], { cwd: androidDir, env })
+  runOrDie(gradlew, ['bundleRelease', 'assembleRelease'], { cwd: androidDir, env })
 
   const aab = findBuiltAab()
   if (!aab) {
     console.error('Gradle finished but no .aab was found under android/app/build/outputs/bundle/release/')
     process.exit(1)
   }
+  const apk = findBuiltApk()
+  if (!apk) {
+    console.error('Gradle finished but no .apk was found under android/app/build/outputs/apk/release/')
+    process.exit(1)
+  }
 
-  mkdirSync(dirname(out), { recursive: true })
-  copyFileSync(aab, out)
-  console.log(`\n✅ Capacitor AAB → ${out}`)
+  mkdirSync(dirname(outAab), { recursive: true })
+  mkdirSync(dirname(outApk), { recursive: true })
+  copyFileSync(aab, outAab)
+  copyFileSync(apk, outApk)
+  console.log(`\n✅ Capacitor AAB → ${outAab}`)
+  console.log(`✅ Capacitor APK → ${outApk}`)
   console.log('  applicationId: com.pianosmith.app')
+  console.log('  APK: install/sideload on a phone. AAB: upload to Play Console.')
   console.log('  Embeds local web UI (dist/), not the marketing site.')
 }
 

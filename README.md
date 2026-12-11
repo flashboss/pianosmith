@@ -39,6 +39,7 @@ Phones and TVs on the same LAN should set **Server** in the app to `http://<your
 | `PianoSmith-*-win-x64.zip` | Windows x64 (portable) |
 | `PianoSmith-*-win-x64.msix` | Windows x64 (MSIX sideload; install `.cer` first) |
 | `PianoSmith-*.wgt` | Samsung Tizen TV |
+| `PianoSmith-*.apk` | Android sideload (Capacitor) |
 | `PianoSmith-*.aab` | Android Play Store (Capacitor) |
 
 ```bash
@@ -51,11 +52,11 @@ npm run release -- --increment=major
 npm run build:desktop           # desktop packages only (into build/)
 npm run build:win-msix          # Windows MSIX (+ .cer) into build/
 npm run tizen:package           # .wgt into build/
-npm run android:aab             # Capacitor .aab into build/ (needs JDK 17 + signing)
+npm run android:aab             # Capacitor .aab + .apk into build/ (needs JDK 17 + signing)
 npm run tizen:deploy -- --tv=192.168.0.165
 ```
 
-Requires a clean git tree, macOS for `.pkg` builds, and `rpmbuild` for `.rpm` (`brew install rpm`). Desktop packages need **yt-dlp** and **ffmpeg** on the user’s PATH for shared links. The Android `.aab` is a **Capacitor** app that embeds the local web UI (`dist/`), not the marketing site.
+Requires a clean git tree, macOS for `.pkg` builds, and `rpmbuild` for `.rpm` (`brew install rpm`). Desktop packages need **yt-dlp** and **ffmpeg** on the user’s PATH for shared links. Android packages are **Capacitor** builds that embed the local web UI (`dist/`): use the `.apk` to install on a phone, the `.aab` for Play Console.
 
 
 ## Samsung Tizen TV
@@ -102,10 +103,10 @@ Android is a **Capacitor** app (`android/`). It ships the built web UI from `dis
 npm run android:add     # first time only (creates android/)
 npm run android:sync    # vite build + cap sync
 npm run android:open    # Android Studio
-npm run android:aab     # signed Play Bundle → build/PianoSmith-<version>.aab
+npm run android:aab     # signed .aab (Play) + .apk (sideload) → build/
 ```
 
-`android:aab` needs **JDK 17** and signing via `android/keystore.properties` (or `ANDROID_KEYSTORE_*` env vars). A one-time migrate from the old TWA key is supported if `android-twa/android.keystore` still exists locally.
+`android:aab` needs **JDK 17** and signing via `android/keystore.properties` (or `ANDROID_KEYSTORE_*` env vars). A one-time migrate from the old TWA key is supported if `android-twa/android.keystore` still exists locally. Install the `.apk` on a phone; upload the `.aab` to Play Console.
 
 On the phone, file and MIDI import work offline. For a shared link, set **Server** to the computer running `npm run dev` / the desktop app.
 

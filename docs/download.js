@@ -12,8 +12,8 @@
     'linux-deb': [/pianosmith_[0-9.]+_amd64\.deb$/i],
     'linux-rpm': [/pianosmith-[0-9.]+-1\.x86_64\.rpm$/i],
     linux: [/pianosmith_[0-9.]+_amd64\.deb$/i, /pianosmith-[0-9.]+-1\.x86_64\.rpm$/i],
-    // Capacitor Play Bundle (embeds local web UI; not a TWA to the marketing site).
-    android: [/PianoSmith-[0-9.]+\.aab$/i],
+    // Prefer APK for sideload; AAB is Play Console only.
+    android: [/PianoSmith-[0-9.]+\.apk$/i, /PianoSmith-[0-9.]+\.aab$/i],
     tizen: [/PianoSmith-[0-9.]+\.wgt$/i],
   }
 

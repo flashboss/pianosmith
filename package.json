@@ -60,7 +60,8 @@
         "build/PianoSmith-${version}-win-x64.msix",
         "build/PianoSmith-${version}.cer",
         "build/PianoSmith-${version}.wgt",
-        "build/PianoSmith-${version}.aab"
+        "build/PianoSmith-${version}.aab",
+        "build/PianoSmith-${version}.apk"
       ]
     },
     "npm": {
