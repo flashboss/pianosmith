@@ -106,7 +106,7 @@ npm run android:open    # Android Studio
 npm run android:aab     # signed .aab (Play) + .apk (sideload) → build/
 ```
 
-`android:aab` needs **JDK 17** and signing via `android/keystore.properties` (or `ANDROID_KEYSTORE_*` env vars). A one-time migrate from the old TWA key is supported if `android-twa/android.keystore` still exists locally. Install the `.apk` on a phone; upload the `.aab` to Play Console.
+`android:aab` needs **JDK 17**, an **Android SDK** (`ANDROID_HOME` or `~/Library/Android/sdk` with platforms/build-tools — Android Studio installs this), and signing via `android/keystore.properties` (or `ANDROID_KEYSTORE_*` env vars). A one-time migrate from the old TWA key is supported if `android-twa/android.keystore` still exists locally. Install the `.apk` on a phone; upload the `.aab` to Play Console.
 
 On the phone, file and MIDI import work offline. For a shared link, set **Server** to the computer running `npm run dev` / the desktop app.
 

@@ -26,6 +26,7 @@ import {
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
+import { homedir } from 'node:os'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const androidDir = join(root, 'android')
@@ -85,6 +86,45 @@ function findJdk17Home() {
     if (/\b17\b/.test(text) || /version "17/.test(text)) return home
   }
   return null
+}
+
+function looksLikeAndroidSdk(dir) {
+  if (!dir || !existsSync(dir)) return false
+  // A usable SDK has platforms and/or build-tools (adb alone is not enough).
+  return (
+    existsSync(join(dir, 'platforms')) ||
+    existsSync(join(dir, 'build-tools')) ||
+    existsSync(join(dir, 'cmdline-tools'))
+  )
+}
+
+function findAndroidSdkHome() {
+  const fromEnv = [process.env.ANDROID_HOME, process.env.ANDROID_SDK_ROOT].filter(Boolean)
+  const candidates = [
+    ...fromEnv,
+    join(homedir(), 'Library/Android/sdk'),
+    join(homedir(), 'Android/Sdk'),
+    '/usr/local/share/android-sdk',
+    '/opt/android-sdk',
+  ]
+  const brewPrefix = spawnSync('brew', ['--prefix', 'android-commandlinetools'], {
+    encoding: 'utf8',
+  })
+  if (brewPrefix.status === 0 && brewPrefix.stdout?.trim()) {
+    candidates.push(brewPrefix.stdout.trim())
+  }
+  for (const dir of candidates) {
+    if (looksLikeAndroidSdk(dir)) return dir
+  }
+  return null
+}
+
+function ensureAndroidLocalProperties(sdkHome) {
+  const localProps = join(androidDir, 'local.properties')
+  // Escape for properties file on Windows-ish paths; on mac keep as-is with forward slashes.
+  const sdkDir = sdkHome.replace(/\\/g, '/')
+  writeFileSync(localProps, `sdk.dir=${sdkDir}\n`)
+  console.log(`Wrote android/local.properties → sdk.dir=${sdkDir}`)
 }
 
 function syncAppVersion(version) {
@@ -197,6 +237,27 @@ function main() {
       'Warning: JDK 17 not found. Android Gradle often fails on newer JDKs. Install openjdk@17.',
     )
   }
+
+  const sdkHome = findAndroidSdkHome()
+  if (!sdkHome) {
+    console.error(
+      'Android SDK not found (ANDROID_HOME / ~/Library/Android/sdk).\n' +
+        'adb alone is not enough — Gradle needs platforms + build-tools.\n\n' +
+        'Install one of:\n' +
+        '  1) Android Studio (recommended), then open the android/ project once, or\n' +
+        '  2) brew install --cask android-commandlinetools\n' +
+        '     then:\n' +
+        '       export ANDROID_HOME="$HOME/Library/Android/sdk"\n' +
+        '       mkdir -p "$ANDROID_HOME"\n' +
+        '       sdkmanager --sdk_root="$ANDROID_HOME" \\\n' +
+        '         "platform-tools" "platforms;android-34" "build-tools;34.0.0"\n' +
+        '       yes | sdkmanager --sdk_root="$ANDROID_HOME" --licenses\n',
+    )
+    process.exit(1)
+  }
+  env.ANDROID_HOME = sdkHome
+  env.ANDROID_SDK_ROOT = sdkHome
+  ensureAndroidLocalProperties(sdkHome)
 
   if (!hasFlag('skip-sync')) {
     if (!hasFlag('skip-build')) {
