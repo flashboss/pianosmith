@@ -1,4 +1,4 @@
-import { strFromU8, unzipSync, zipSync } from 'fflate'
+import { strFromU8, unzipSync, zip } from 'fflate'
 import { t } from './i18n'
 import {
   ROOT_FOLDER_ID,
@@ -696,12 +696,22 @@ async function packLibraryZipBytes(): Promise<{ bytes: Uint8Array; songCount: nu
       JSON.stringify({ version: 1, updatedAt: manifest.updatedAt, deleted }, null, 2),
     ),
   }
-  for (const file of files) {
+  // Yield every few files so Nuovo/Demo stays responsive during desktop backup.
+  for (let i = 0; i < files.length; i++) {
+    const file = files[i]
     entries[`${MEDIA_DIR}/${file.mediaName}`] = toUint8(file.data)
     entries[`${MEDIA_DIR}/${file.notesName}`] = toUint8(file.notesJson)
+    if (i > 0 && i % 4 === 0) await new Promise<void>((r) => window.setTimeout(r, 0))
   }
+  // Async zip (fflate chunks via timeouts) — zipSync froze the UI for ~2s on large libs.
+  const bytes = await new Promise<Uint8Array>((resolve, reject) => {
+    zip(entries, { level: 1 }, (error, data) => {
+      if (error) reject(error)
+      else resolve(data)
+    })
+  })
   return {
-    bytes: zipSync(entries, { level: 6 }),
+    bytes,
     songCount: manifest.songs.length,
     updatedAt: manifest.updatedAt,
   }
@@ -1037,7 +1047,8 @@ export async function buildLibraryBundle(): Promise<{
   const files: LibraryBundleSongFiles[] = []
   const manifestSongs: LibraryBundle['songs'] = []
 
-  for (const song of songs) {
+  for (let i = 0; i < songs.length; i++) {
+    const song = songs[i]
     const fileId = safeFileId(song.id)
     const ext = extensionFor(song.mime, song.kind)
     const mediaName = `${fileId}.${ext}`
@@ -1062,6 +1073,7 @@ export async function buildLibraryBundle(): Promise<{
       media: mediaName,
       notes: notesName,
     })
+    if (i > 0 && i % 4 === 0) await new Promise<void>((r) => window.setTimeout(r, 0))
   }
 
   const deleted = mergeDeletedMaps(readTombstones())

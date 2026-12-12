@@ -70,6 +70,7 @@ import { Player, type SoundSource } from './player'
 import { canRecord, recordSong } from './record'
 import {
   buildPreparedLevels,
+  ensureLevelSheet,
   ensurePreparedLevels,
   toStoredNoteLevels,
   toStoredSheets,
@@ -89,7 +90,7 @@ initI18n()
 void initUpdateCheck()
 
 const canvas = el<HTMLCanvasElement>('stage')
-const ctx = canvas.getContext('2d')
+const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true })
 if (!ctx) throw new Error(t('canvasMissing'))
 
 const viz = new Visualizer(ctx)
@@ -338,6 +339,13 @@ let scrubbing = false
 let scrubWasPlaying = false
 let toastTimer = 0
 let hideTimer = 0
+/** Full canvas redraw needed. Declared early — applyViewMode runs at init. */
+let vizDirty = true
+let lastHudAt = 0
+const HUD_MS = 100
+function markVizDirty() {
+  vizDirty = true
+}
 let currentLibraryFolder = ROOT_FOLDER_ID
 let libraryMoveOptions: Array<{ id: string; label: string }> = []
 let soundSource: SoundSource = localStorage.getItem('pianosmith.sound') === 'original' ? 'original' : 'piano'
@@ -373,6 +381,7 @@ function applyViewMode(mode: ViewMode) {
   viewSheetBtn.setAttribute('aria-pressed', next === 'sheet' ? 'true' : 'false')
   localStorage.setItem('pianosmith.viewMode', next)
   syncSheetThemeUi()
+  markVizDirty()
 }
 
 function applySheetTheme(theme: SheetTheme) {
@@ -380,6 +389,7 @@ function applySheetTheme(theme: SheetTheme) {
   viz.setSheetTheme(next)
   localStorage.setItem('pianosmith.sheetTheme', next)
   syncSheetThemeUi()
+  markVizDirty()
 }
 
 function syncSheetThemeUi() {
@@ -485,13 +495,15 @@ function activePreparedLevel(): PreparedLevel | null {
 
 function applyPreparedLevel(pack: PreparedLevel) {
   const active = cloneLevelNotes(pack.notes)
+  const sheet = ensureLevelSheet(pack)
   notes = active
-  songMeta = sheetMetaLabel(pack.sheet)
+  songMeta = sheetMetaLabel(sheet)
   viz.setNotes(active)
-  viz.setSheetAnalysis(pack.sheet)
+  viz.setSheetAnalysis(sheet)
   titleNameEl.textContent = songTitle
   titleMetaEl.textContent = songMeta
   player?.setNotes(active)
+  markVizDirty()
 }
 
 function applyDifficulty(next: number) {
@@ -513,6 +525,7 @@ function stepKeyEdge(side: 'left' | 'right', delta: number) {
   if (!viz.adjustKeyEdge(side, delta)) return
   persistKeyRange()
   syncKeysUi()
+  markVizDirty()
 }
 
 function syncLoopUi() {
@@ -658,6 +671,7 @@ function fit() {
   canvas.height = Math.round(window.innerHeight * dpr)
   ctx!.setTransform(dpr, 0, 0, dpr, 0, 0)
   viz.setViewport(window.innerWidth, window.innerHeight)
+  markVizDirty()
 }
 
 function poke() {
@@ -698,15 +712,26 @@ function setSeekStep(next: number) {
   syncSeekControls()
 }
 
+function syncHud() {
+  if (!player || !notes || scrubbing) return
+  const duration = player.duration
+  clock.textContent = `${fmt(player.currentTime)} / ${fmt(duration)}`
+  if (duration > 0) scrub.value = String(Math.round((player.currentTime / duration) * 1000))
+  lastHudAt = performance.now()
+}
+
 function scrubToFraction(fraction: number) {
   if (!player || !player.duration) return
+  markVizDirty()
   void player.seek(Math.max(0, Math.min(1, fraction)) * player.duration)
+  syncHud()
 }
 
 function seekTransport(delta: number) {
   if (!canSeekTransport() || !player) return
   poke()
-  void player.seekBy(delta)
+  markVizDirty()
+  void player.seekBy(delta).then(() => syncHud())
 }
 
 function endScrub(resume: boolean) {
@@ -773,12 +798,15 @@ async function startSong(
   fullNotes = fullPack.notes
   songTitle = title
   transport.pause()
+  // Keep AudioContext; setNotes/stopAll inside applyPreparedLevel clears prior voices.
+  // Do not close/recreate the context (that caused stutter on repeated demo opens).
   transport.setOriginalBuffer(original)
   // MIDI / demo have no original track — always live piano.
   const mode: SoundSource = original ? soundSource : 'piano'
   transport.setSoundSource(mode)
   transport.clearLoopRange()
   await transport.setRate(1)
+  if (!alive()) return
   applyPreparedLevel(activePreparedLevel() ?? fullPack)
   gate.hidden = true
   syncGateDismiss()
@@ -787,6 +815,7 @@ async function startSong(
   poke()
   if (!alive()) return
   await transport.seek(0)
+  if (!alive()) return
   await transport.play()
 }
 
@@ -1359,7 +1388,7 @@ async function loadSaved(id: string) {
         levels: toStoredNoteLevels(prepared),
         sheets: toStoredSheets(prepared),
         updatedAt: Date.now(),
-      }).then(() => maybeAutoSyncLibrary())
+      })
     }
   } catch (error) {
     if (!job.alive()) return
@@ -1515,14 +1544,16 @@ async function loadLink(url: string) {
   }
 }
 
+let cachedDemoLevels: PreparedLevel[] | null = null
+
 async function loadDemo() {
   const job = beginJob()
   const transport = ensurePlayer()
   await transport.resume()
   try {
     setStatus(t('preparingDemo'), null)
-    const levels = buildPreparedLevels(demoNotes())
-    await startSong(t('demoTitle'), levels, null, job.alive)
+    if (!cachedDemoLevels) cachedDemoLevels = buildPreparedLevels(demoNotes())
+    await startSong(t('demoTitle'), cachedDemoLevels, null, job.alive)
   } catch (error) {
     if (!job.alive()) return
     fail(error)
@@ -2088,6 +2119,7 @@ namesBtn.addEventListener('click', () => {
   namesBtn.setAttribute('aria-pressed', next ? 'true' : 'false')
   viz.setShowNames(next)
   localStorage.setItem('pianosmith.names', next ? '1' : '0')
+  markVizDirty()
 })
 
 handsBtn.addEventListener('click', () => {
@@ -2095,6 +2127,7 @@ handsBtn.addEventListener('click', () => {
   handsBtn.setAttribute('aria-pressed', next ? 'true' : 'false')
   viz.setShowHands(next)
   localStorage.setItem('pianosmith.hands', next ? '1' : '0')
+  markVizDirty()
 })
 
 viewFallingBtn.addEventListener('click', () => {
@@ -2114,6 +2147,7 @@ zoomBtn.addEventListener('click', () => {
   viz.setZoom(next)
   localStorage.setItem('pianosmith.zoom', next ? '1' : '0')
   syncKeysUi()
+  markVizDirty()
 })
 
 keysLeftFewerBtn.addEventListener('click', () => stepKeyEdge('left', -1))
@@ -3391,6 +3425,13 @@ function consumeWebShareTarget() {
 
 function registerServiceWorker() {
   if (!('serviceWorker' in navigator) || isSmartTvUi()) return
+  // Never register in Vite/dev — a controlling SW makes "npm run dev" look like stale code.
+  if (import.meta.env.DEV) {
+    void navigator.serviceWorker.getRegistrations().then((regs) => {
+      for (const reg of regs) void reg.unregister()
+    })
+    return
+  }
   void navigator.serviceWorker.register('./sw.js').catch((error) => {
     console.warn('Service worker registration failed', error)
   })
@@ -3411,13 +3452,25 @@ let last = performance.now()
 function loop(now: number) {
   const dt = (now - last) / 1000
   last = now
-  try {
-    viz.render(player?.currentTime ?? 0, dt)
-  } catch (error) {
-    console.error(error)
+  const playing = Boolean(player?.playing)
+  const needsAnim = playing || recording || scrubbing || viz.hasMotion()
+  const hidden = document.visibilityState === 'hidden'
+
+  // Idle / paused: paint only when dirty. Playing / FX: every frame.
+  if (!hidden && (needsAnim || vizDirty)) {
+    try {
+      viz.render(player?.currentTime ?? 0, needsAnim ? dt : 0.016)
+      vizDirty = false
+    } catch (error) {
+      console.error(error)
+    }
   }
+
   tickTvKeepAwake(now)
-  if (player && notes && !scrubbing) {
+
+  // Clock / scrub: ~10 Hz while playing (was every frame — major jank source).
+  if (player && notes && !scrubbing && playing && now - lastHudAt >= HUD_MS) {
+    lastHudAt = now
     const duration = player.duration
     clock.textContent = `${fmt(player.currentTime)} / ${fmt(duration)}`
     if (duration > 0) scrub.value = String(Math.round((player.currentTime / duration) * 1000))
@@ -3460,6 +3513,14 @@ if (import.meta.env.DEV) {
       simplifyByDifficulty,
       transcribeAudio,
       notesDuration,
+      debugState: () => ({
+        notes: notes?.length ?? 0,
+        vizNotes: viz.noteCount(),
+        prepared: preparedLevels?.map((level) => level.notes.length) ?? null,
+        duration: player?.duration ?? 0,
+        playing: Boolean(player?.playing),
+        sound: player?.soundSource ?? null,
+      }),
     },
   })
 }

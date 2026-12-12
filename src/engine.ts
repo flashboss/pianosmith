@@ -1,6 +1,11 @@
 import type { NoteEvent } from './types'
 import { drawHand, type HandState } from './hands'
-import { drawScrollingSheet, type SheetAnalysis, type SheetTheme } from './sheet-scroll'
+import {
+  clearLiveSheetCache,
+  drawScrollingSheet,
+  type SheetAnalysis,
+  type SheetTheme,
+} from './sheet-scroll'
 export type { SheetTheme }
 import {
   bestFingerAssignment,
@@ -414,18 +419,38 @@ export class Visualizer {
   private right = makeHand('right')
   /** Song time when the current left/right pitch cross began, or null if uncrossed. */
   private crossStartedAt: number | null = null
+  /** Offscreen unpressed keyboard; invalidated when camera / size / range changes. */
+  private keyCache: HTMLCanvasElement | null = null
+  private keyCacheKey = ''
+  /** Notes sorted by start — enables O(log n + window) scans instead of O(n) every frame. */
+  private sortedByStart: NoteEvent[] = []
+  /** First index in sortedByStart that may still need a spark hit. */
+  private hitCursor = 0
+  /** Longest note duration in the current chart (seconds), padded. */
+  private maxNoteDur = 8
 
   constructor(private ctx: CanvasRenderingContext2D) {}
+
+  /** True while sparks (or similar) still need frames after pause. */
+  hasMotion(): boolean {
+    return this.sparks.length > 0
+  }
 
   setViewport(w: number, h: number) {
     this.w = w
     this.h = h
     this.applyKeyboardTop()
+    this.invalidateKeyCache()
   }
 
   private applyKeyboardTop() {
     // Same keyboard band in both view modes — sheet wraps systems into the space above.
     this.keyboardTop = this.h * 0.8
+    this.invalidateKeyCache()
+  }
+
+  private invalidateKeyCache() {
+    this.keyCacheKey = ''
   }
 
   setShowNames(show: boolean) {
@@ -469,6 +494,7 @@ export class Visualizer {
     this.keyHi = hi
     this.camReady = false
     if (!this.zoom) this.applyFixedCamera()
+    this.invalidateKeyCache()
   }
 
   /** Default span: A0 plus DEFAULT_KEYS − 1 toward the treble. */
@@ -522,6 +548,7 @@ export class Visualizer {
     this.zoom = enabled
     this.camReady = false
     if (!enabled) this.applyFixedCamera()
+    this.invalidateKeyCache()
   }
 
   private applyFixedCamera() {
@@ -544,8 +571,51 @@ export class Visualizer {
     this.right.ready = false
     this.left.lift = 0
     this.right.lift = 0
+    clearLiveSheetCache()
+    this.rebuildNoteIndex(notes)
     if (notes) {
       for (const note of notes) note.hit = false
+    }
+  }
+
+  noteCount(): number {
+    return this.notes?.length ?? 0
+  }
+
+  private rebuildNoteIndex(notes: NoteEvent[] | null) {
+    if (!notes?.length) {
+      this.sortedByStart = []
+      this.hitCursor = 0
+      this.maxNoteDur = 8
+      return
+    }
+    this.sortedByStart = [...notes].sort((a, b) => a.start - b.start || a.end - b.end)
+    let longest = 1
+    for (const note of notes) longest = Math.max(longest, note.end - note.start)
+    this.maxNoteDur = Math.min(120, Math.max(8, longest + 0.5))
+    this.hitCursor = 0
+  }
+
+  /** Lowest index with start >= t. */
+  private lowerBoundStart(t: number): number {
+    const arr = this.sortedByStart
+    let lo = 0
+    let hi = arr.length
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1
+      if (arr[mid].start < t) lo = mid + 1
+      else hi = mid
+    }
+    return lo
+  }
+
+  /** Call fn for notes whose start is in [timeLo, timeHi]. */
+  private forStartsInRange(timeLo: number, timeHi: number, fn: (note: NoteEvent) => void) {
+    const arr = this.sortedByStart
+    for (let i = this.lowerBoundStart(timeLo); i < arr.length; i++) {
+      const note = arr[i]
+      if (note.start > timeHi) break
+      fn(note)
     }
   }
 
@@ -554,17 +624,21 @@ export class Visualizer {
     if (this.prev < 0) this.prev = time
     if (time < this.prev - 0.04 && this.notes) {
       this.crossStartedAt = null
-      for (const note of this.notes) {
-        if (note.start > time - 0.02) note.hit = false
-      }
+      const resumeFrom = time - 0.02
+      this.forStartsInRange(resumeFrom, Number.POSITIVE_INFINITY, (note) => {
+        note.hit = false
+      })
+      this.hitCursor = this.lowerBoundStart(resumeFrom)
     }
 
     this.frameCamera(time, step)
     const layout = this.layout()
-    this.resolveHandCrossing(time)
-    this.separateHands()
-    this.updateHand(this.left, time, step, layout)
-    this.updateHand(this.right, time, step, layout)
+    if (this.showHands) {
+      this.resolveHandCrossing(time)
+      this.separateHands()
+      this.updateHand(this.left, time, step, layout)
+      this.updateHand(this.right, time, step, layout)
+    }
     this.syncSparks(time, step, layout)
 
     const ctx = this.ctx
@@ -622,21 +696,21 @@ export class Visualizer {
 
   private frameCamera(time: number, dt: number) {
     if (!this.zoom) {
-      this.applyFixedCamera()
-      this.camReady = true
+      if (!this.camReady) {
+        this.applyFixedCamera()
+        this.camReady = true
+      }
       return
     }
     let minMidi = 127
     let maxMidi = 0
     let any = false
-    if (this.notes) {
-      for (const note of this.notes) {
-        if (note.end < time - 0.35 || note.start > time + LOOKAHEAD + 0.2) continue
-        any = true
-        minMidi = Math.min(minMidi, note.midi)
-        maxMidi = Math.max(maxMidi, note.midi)
-      }
-    }
+    this.forStartsInRange(time - this.maxNoteDur, time + LOOKAHEAD + 0.2, (note) => {
+      if (note.end < time - 0.35 || note.start > time + LOOKAHEAD + 0.2) return
+      any = true
+      minMidi = Math.min(minMidi, note.midi)
+      maxMidi = Math.max(maxMidi, note.midi)
+    })
     let lo: number
     let hi: number
     if (!any) {
@@ -689,15 +763,17 @@ export class Visualizer {
    * recolor or reassign notes mid-fall.
    */
   private resolveHandCrossing(time: number) {
-    if (!this.notes) {
+    if (!this.sortedByStart.length) {
       this.crossStartedAt = null
       return
     }
-    const active = this.notes.filter(
-      (note) => time >= note.start - 0.05 && time < note.end + 0.02,
-    )
-    const leftNotes = active.filter((note) => note.hand === 'left')
-    const rightNotes = active.filter((note) => note.hand === 'right')
+    const leftNotes: NoteEvent[] = []
+    const rightNotes: NoteEvent[] = []
+    this.forStartsInRange(time - this.maxNoteDur, time + 0.05, (note) => {
+      if (time < note.start - 0.05 || time >= note.end + 0.02) return
+      if (note.hand === 'left') leftNotes.push(note)
+      else if (note.hand === 'right') rightNotes.push(note)
+    })
     const crossed =
       this.handsPitchCrossed(leftNotes, rightNotes) ||
       (leftNotes.length > 0 && rightNotes.length > 0 && this.left.home > this.right.home - 0.35)
@@ -719,25 +795,25 @@ export class Visualizer {
     const active: number[] = []
     const sounding: number[] = []
     let activeEnd = time
-    if (this.notes) {
-      for (const note of this.notes) {
-        if (note.hand !== hand.side) continue
-        if (time >= note.start - 0.11 && time < note.end + 0.02) {
-          active.push(note.midi)
-          activeEnd = Math.max(activeEnd, note.end)
-        }
-        if (time >= note.start && time < note.end) sounding.push(note.midi)
+    this.forStartsInRange(time - this.maxNoteDur, time + 0.11, (note) => {
+      if (note.hand !== hand.side) return
+      if (time >= note.start - 0.11 && time < note.end + 0.02) {
+        active.push(note.midi)
+        activeEnd = Math.max(activeEnd, note.end)
       }
-    }
+      if (time >= note.start && time < note.end) sounding.push(note.midi)
+    })
     // No soon-following notes for this hand → treat as phrase end (prefer pinky on long leaps).
-    const phraseEnd =
-      active.length > 0 &&
-      !(this.notes ?? []).some(
-        (note) =>
-          note.hand === hand.side &&
-          note.start > activeEnd - 0.02 &&
-          note.start <= activeEnd + 0.5,
-      )
+    let hasFollowOn = false
+    if (active.length > 0) {
+      this.forStartsInRange(activeEnd - 0.02, activeEnd + 0.5, (note) => {
+        if (hasFollowOn) return
+        if (note.hand === hand.side && note.start > activeEnd - 0.02 && note.start <= activeEnd + 0.5) {
+          hasFollowOn = true
+        }
+      })
+    }
+    const phraseEnd = active.length > 0 && !hasFollowOn
     // Home follows the notes this hand must play (prefer sounding), not a forced wide stance.
     const focus = sounding.length ? sounding : active
     if (focus.length) {
@@ -851,25 +927,35 @@ export class Visualizer {
   private handLiftTarget(hand: HandState, time: number, targets: number[]): number {
     if (targets.some((midi) => isBlack(midi))) return 1
 
-    const notes = this.notes
-    if (!notes) return 0
+    if (!this.sortedByStart.length) return 0
 
     const raised = hand.lift > 0.35
-    const handNotes = notes.filter((note) => note.hand === hand.side)
-    const nextBlack = handNotes.find(
-      (note) => isBlack(note.midi) && note.end > time && note.start < time + 2.2,
-    )
-    const secsToBlack = nextBlack ? Math.max(0, nextBlack.start - time) : Infinity
+    let nextBlackStart = Infinity
+    this.forStartsInRange(time - this.maxNoteDur, time + 2.2, (note) => {
+      if (note.hand !== hand.side || !isBlack(note.midi) || note.end <= time) return
+      if (note.start < time + 2.2) nextBlackStart = Math.min(nextBlackStart, note.start)
+    })
+    const secsToBlack = Number.isFinite(nextBlackStart) ? Math.max(0, nextBlackStart - time) : Infinity
 
     // Climb (or stay) when a black is imminent / already in a black-heavy neighborhood.
     const winLo = time - 0.25
     const winHi = time + 1.15
-    const inWin = handNotes.filter((note) => note.end > winLo && note.start < winHi)
-    const blacksInWin = inWin.filter((note) => isBlack(note.midi))
-    const density = blacksInWin.length / Math.max(1, inWin.length)
-    const dense = blacksInWin.length >= 4 || (inWin.length >= 3 && density >= 0.4)
+    let inWin = 0
+    let blacksInWin = 0
+    let blackSoon = false
+    this.forStartsInRange(winLo - this.maxNoteDur, winHi, (note) => {
+      if (note.hand !== hand.side) return
+      if (note.end <= winLo || note.start >= winHi) return
+      inWin += 1
+      if (isBlack(note.midi)) {
+        blacksInWin += 1
+        if (note.start <= time + 0.7) blackSoon = true
+      }
+    })
+    const density = blacksInWin / Math.max(1, inWin)
+    const dense = blacksInWin >= 4 || (inWin >= 3 && density >= 0.4)
     const climbHorizon = raised ? 1.15 : dense ? 0.55 : 0.35
-    if (secsToBlack <= climbHorizon || (dense && blacksInWin.some((n) => n.start <= time + 0.7))) {
+    if (secsToBlack <= climbHorizon || (dense && blackSoon)) {
       return dense ? 0.9 : 0.85
     }
 
@@ -897,27 +983,29 @@ export class Visualizer {
 
   private activeNotes(time: number): Map<number, NoteEvent> {
     const active = new Map<number, NoteEvent>()
-    if (!this.notes) return active
-    for (const note of this.notes) {
-      if (time < note.start || time >= note.end) continue
+    this.forStartsInRange(time - this.maxNoteDur, time + 0.001, (note) => {
+      if (time < note.start || time >= note.end) return
       const prev = active.get(note.midi)
       if (!prev || note.velocity > prev.velocity) active.set(note.midi, note)
-    }
+    })
     return active
   }
 
   private drawNotes(time: number, layout: Layout) {
-    if (!this.notes) return
+    if (!this.sortedByStart.length) return
     const ctx = this.ctx
     const speed = (this.keyboardTop * 0.9) / LOOKAHEAD
     ctx.save()
     ctx.beginPath()
     ctx.rect(0, 0, this.w, this.keyboardTop)
     ctx.clip()
-    for (const note of this.notes) {
+    // Long notes may have started far earlier; upcoming notes up to LOOKAHEAD.
+    const startLo = time - this.maxNoteDur
+    const startHi = time + LOOKAHEAD + 0.5
+    this.forStartsInRange(startLo, startHi, (note) => {
       let yBottom = this.keyboardTop - (note.start - time) * speed
       let yTop = this.keyboardTop - (note.end - time) * speed
-      if (yBottom < -30 || yTop > this.keyboardTop) continue
+      if (yBottom < -30 || yTop > this.keyboardTop) return
       let height = yBottom - yTop
       if (height < 8) {
         yTop = yBottom - 8
@@ -926,27 +1014,23 @@ export class Visualizer {
       const black = isBlack(note.midi)
       const width = Math.max(4, layout.whiteW * (black ? BLACK_KEY_RATIO * 0.58 : 0.58))
       const x = layout.centerX(note.midi) - width / 2
-      if (x > this.w + 20 || x + width < -20) continue
+      if (x > this.w + 20 || x + width < -20) return
       const radius = Math.min(width / 2, 10)
-      const gradient = ctx.createLinearGradient(x, yTop, x, yTop + height)
-      gradient.addColorStop(0, rgba(note.color, 0.18))
-      gradient.addColorStop(Math.max(0, (height - 90) / height), rgba(note.color, 0.92))
-      gradient.addColorStop(1, rgba(note.color, 1))
-      ctx.fillStyle = rgba(note.color, 0.22)
-      traceRoundRect(ctx, x - 3, yTop, width + 6, height, radius + 2)
+      // Solid fills — per-note gradients every frame crushed FPS on dense songs.
+      ctx.fillStyle = rgba(note.color, 0.2)
+      traceRoundRect(ctx, x - 2, yTop, width + 4, height, radius + 1)
       ctx.fill()
-      ctx.fillStyle = gradient
+      ctx.fillStyle = rgba(note.color, 0.92)
       traceRoundRect(ctx, x, yTop, width, height, radius)
       ctx.fill()
-      const cap = ctx.createLinearGradient(x, yTop + height - 14, x, yTop + height)
-      cap.addColorStop(0, 'rgba(255,255,255,0)')
-      cap.addColorStop(1, 'rgba(255,255,255,0.42)')
-      ctx.fillStyle = cap
-      traceRoundRect(ctx, x, yTop, width, height, radius)
-      ctx.fill()
+      if (height > 16) {
+        ctx.fillStyle = 'rgba(255,255,255,0.28)'
+        traceRoundRect(ctx, x, yBottom - 10, width, 10, Math.min(radius, 4))
+        ctx.fill()
+      }
       if (yBottom > this.keyboardTop - 70) {
         const glow = ctx.createRadialGradient(x + width / 2, this.keyboardTop, 0, x + width / 2, this.keyboardTop, width * 1.4)
-        glow.addColorStop(0, rgba(note.color, 0.55))
+        glow.addColorStop(0, rgba(note.color, 0.45))
         glow.addColorStop(1, rgba(note.color, 0))
         ctx.fillStyle = glow
         ctx.fillRect(x - width, this.keyboardTop - width * 1.5, width * 3, width * 1.6)
@@ -958,7 +1042,7 @@ export class Visualizer {
         ctx.textBaseline = 'bottom'
         ctx.fillText(noteLabel(note.midi, width >= 22), x + width / 2, Math.min(yBottom, this.keyboardTop) - 4)
       }
-    }
+    })
     ctx.restore()
   }
 
@@ -966,13 +1050,66 @@ export class Visualizer {
     const ctx = this.ctx
     const top = this.keyboardTop
     const whiteH = this.h - top
-    // Full black length including tip bevel (body + smussatura = ⅔ of a white key).
     const blackTotalH = whiteH * BLACK_KEY_RATIO
-    ctx.fillStyle = '#140705'
-    ctx.fillRect(0, top - 4, this.w, whiteH + 8)
+    const padTop = 4
+    const bandH = whiteH + padTop + 4
 
+    // Fixed camera: blit a cached unpressed keyboard, then paint only active keys.
+    // Zoom mode moves cam every frame — skip cache there.
+    if (!this.zoom) {
+      this.ensureKeyCache(layout, bandH, padTop)
+      if (this.keyCache) ctx.drawImage(this.keyCache, 0, top - padTop)
+    } else {
+      ctx.fillStyle = '#140705'
+      ctx.fillRect(0, top - padTop, this.w, bandH)
+      this.paintKeyboardKeys(ctx, layout, top, whiteH, blackTotalH, null, false)
+    }
+
+    if (active.size === 0) return
+    this.paintKeyboardKeys(ctx, layout, top, whiteH, blackTotalH, active, true)
+  }
+
+  private ensureKeyCache(layout: Layout, bandH: number, padTop: number) {
+    const key = `${Math.round(this.w)}x${Math.round(this.h)}:${this.keyLo}-${this.keyHi}:${this.camLo.toFixed(2)}:${this.camHi.toFixed(2)}`
+    if (this.keyCache && this.keyCacheKey === key) return
+    const canvas = this.keyCache ?? document.createElement('canvas')
+    const w = Math.max(1, Math.ceil(this.w))
+    const h = Math.max(1, Math.ceil(bandH))
+    if (canvas.width !== w) canvas.width = w
+    if (canvas.height !== h) canvas.height = h
+    const cctx = canvas.getContext('2d')
+    if (!cctx) return
+    cctx.setTransform(1, 0, 0, 1, 0, 0)
+    cctx.clearRect(0, 0, w, h)
+    cctx.fillStyle = '#140705'
+    cctx.fillRect(0, 0, w, h)
+    // Draw into cache with keyboard top at padTop so blit aligns to (0, top - padTop).
+    const top = padTop
+    const whiteH = this.h - this.keyboardTop
+    const blackTotalH = whiteH * BLACK_KEY_RATIO
+    this.paintKeyboardKeys(cctx, layout, top, whiteH, blackTotalH, null, false)
+    this.keyCache = canvas
+    this.keyCacheKey = key
+  }
+
+  /**
+   * Paint white then black keys.
+   * - active=null, pressedOnly=false → all unpressed (for cache / zoom base)
+   * - active set, pressedOnly=true → only keys in active (overlays)
+   */
+  private paintKeyboardKeys(
+    ctx: CanvasRenderingContext2D,
+    layout: Layout,
+    top: number,
+    whiteH: number,
+    blackTotalH: number,
+    active: Map<number, NoteEvent> | null,
+    pressedOnly: boolean,
+  ) {
     for (let midi = this.keyLo; midi <= this.keyHi; midi++) {
       if (isBlack(midi)) continue
+      if (pressedOnly && active && !active.has(midi)) continue
+      if (!pressedOnly && active?.has(midi)) continue
       const index = whiteIndex(midi)
       const x = (index - this.camLo) * layout.whiteW
       const nextX = (index + 1 - this.camLo) * layout.whiteW
@@ -981,7 +1118,7 @@ export class Visualizer {
       const right = Math.min(this.w, nextX)
       const keyW = right - left
       if (keyW <= 0) continue
-      const pressed = active.has(midi)
+      const pressed = Boolean(active?.has(midi))
       const depress = pressed ? Math.min(5, whiteH * 0.06) : 0
       const y = top + depress
       const height = whiteH - depress
@@ -998,12 +1135,14 @@ export class Visualizer {
       }
       ctx.fillStyle = 'rgba(255,255,255,0.75)'
       ctx.fillRect(left, y, keyW, 3)
-      const note = active.get(midi)
-      if (note) this.paintKey(left, y, keyW, height * 0.72, note)
+      const note = active?.get(midi)
+      if (note) this.paintKeyOn(ctx, left, y, keyW, height * 0.72, note)
     }
 
     for (let midi = this.keyLo; midi <= this.keyHi; midi++) {
       if (!isBlack(midi)) continue
+      if (pressedOnly && active && !active.has(midi)) continue
+      if (!pressedOnly && active?.has(midi)) continue
       const width = layout.whiteW * BLACK_KEY_RATIO
       let x = layout.centerX(midi) - width / 2
       let keyW = width
@@ -1014,30 +1153,25 @@ export class Visualizer {
       }
       if (x + keyW > this.w) keyW = this.w - x
       if (keyW <= 0) continue
-      const pressed = active.has(midi)
+      const pressed = Boolean(active?.has(midi))
       const depress = pressed ? Math.min(4, blackTotalH * 0.05) : 0
       const y = top + depress
-      // Total length (body + tip bevel) stays ⅔ of a white key.
       const totalH = blackTotalH - depress
       const bevel = blackKeyTipBevel(totalH, keyW)
       const bodyH = Math.max(1, totalH - bevel)
-      // Soft band + crisp hairline; keep thin but bright enough to read on OLED/TV.
       const edgeFade = Math.max(2.5, Math.min(5, keyW * 0.1))
       const edgeLine = Math.max(1.15, Math.min(1.75, keyW * 0.04))
       const bodyBottom = y + bodyH
       const tipY = y + totalH
-      // Horizontal inset of the inner bevel edge (not the same as vertical bevel depth).
       const diagInset = Math.max(edgeFade, keyW * 0.14)
 
       ctx.save()
       traceBlackKey(ctx, x, y, keyW, totalH)
       ctx.clip()
 
-      // Flat body — no wide gray wash across the key.
       ctx.fillStyle = pressed ? '#1a1a1a' : '#0c0c0c'
       ctx.fillRect(x, y, keyW, totalH)
 
-      // Thin gray edge highlights on both long sides (fade + hairline), full ⅔ length.
       const leftEdge = ctx.createLinearGradient(x, y, x + edgeFade, y)
       leftEdge.addColorStop(0, 'rgba(210,210,210,0.85)')
       leftEdge.addColorStop(0.35, 'rgba(180,180,180,0.35)')
@@ -1062,7 +1196,6 @@ export class Visualizer {
       ctx.lineTo(x + keyW - edgeLine * 0.5, tipY - 1)
       ctx.stroke()
 
-      // Final bevel segment of the ⅔ length: diagonals inside, straight tip closure.
       const bevelGrad = ctx.createLinearGradient(x, bodyBottom, x, tipY)
       bevelGrad.addColorStop(0, 'rgba(175,175,175,0.04)')
       bevelGrad.addColorStop(0.55, 'rgba(185,185,185,0.12)')
@@ -1087,27 +1220,26 @@ export class Visualizer {
       ctx.lineTo(x + keyW - edgeLine * 0.5, tipY - edgeLine * 0.5)
       ctx.stroke()
 
-      // Straight tip closure at the end of the full ⅔ length.
       ctx.strokeStyle = 'rgba(185,185,185,0.32)'
       ctx.beginPath()
       ctx.moveTo(x + edgeLine * 0.5, tipY - edgeLine * 0.5)
       ctx.lineTo(x + keyW - edgeLine * 0.5, tipY - edgeLine * 0.5)
       ctx.stroke()
 
-      const note = active.get(midi)
-      if (note) this.paintKey(x, y, keyW, totalH * 0.75, note)
+      const note = active?.get(midi)
+      if (note) this.paintKeyOn(ctx, x, y, keyW, totalH * 0.75, note)
       ctx.restore()
     }
   }
 
-  private paintKey(
+  private paintKeyOn(
+    ctx: CanvasRenderingContext2D,
     x: number,
     y: number,
     w: number,
     h: number,
     note: NoteEvent,
   ) {
-    const ctx = this.ctx
     const glow = ctx.createLinearGradient(x, y, x, y + h)
     glow.addColorStop(0, rgba(note.color, 0.9))
     glow.addColorStop(0.5, rgba(note.color, 0.28))
@@ -1146,9 +1278,13 @@ export class Visualizer {
   }
 
   private syncSparks(time: number, dt: number, layout: Layout) {
-    if (!this.notes) return
-    for (const note of this.notes) {
-      if (time < note.start || note.hit) continue
+    const arr = this.sortedByStart
+    if (!arr.length) return
+    // Advance cursor through onsets — O(new hits) instead of O(all notes).
+    while (this.hitCursor < arr.length && arr[this.hitCursor].start <= time) {
+      const note = arr[this.hitCursor]
+      this.hitCursor += 1
+      if (note.hit) continue
       const crossed = this.prev <= note.start && time - note.start < 0.12
       note.hit = true
       if (crossed) {
@@ -1156,9 +1292,10 @@ export class Visualizer {
       }
     }
     if (dt > 0 && Math.random() < Math.min(0.8, dt * 12)) {
-      for (const note of this.notes) {
-        if (time < note.start || time > note.end) continue
-        if (Math.random() > 0.25) continue
+      let spawned = false
+      this.forStartsInRange(time - this.maxNoteDur, time + 0.001, (note) => {
+        if (spawned || time < note.start || time > note.end) return
+        if (Math.random() > 0.25) return
         this.sparks.push({
           x: layout.centerX(note.midi) + (Math.random() - 0.5) * layout.whiteW * 0.4,
           y: this.keyboardTop,
@@ -1169,28 +1306,28 @@ export class Visualizer {
           size: 1 + Math.random() * 1.6,
           color: Math.random() > 0.4 ? [255, 170, 70] : note.color,
         })
-        break
-      }
+        spawned = true
+      })
     }
   }
 
   private burst(x: number, spread: number, color: [number, number, number]) {
-    const count = 18
+    const count = 8
     for (let i = 0; i < count; i++) {
       const angle = -Math.PI / 2 + (Math.random() - 0.5) * 1.5
-      const speed = 40 + Math.random() * 170
+      const speed = 40 + Math.random() * 140
       this.sparks.push({
         x: x + (Math.random() - 0.5) * spread,
         y: this.keyboardTop + (Math.random() - 0.2) * 4,
         vx: Math.cos(angle) * speed * 0.45,
         vy: -Math.abs(Math.sin(angle)) * speed,
-        life: 0.28 + Math.random() * 0.45,
-        max: 0.73,
-        size: 1.2 + Math.random() * 2.4,
+        life: 0.22 + Math.random() * 0.32,
+        max: 0.55,
+        size: 1.1 + Math.random() * 2,
         color: Math.random() > 0.35 ? [255, 186, 80] : color,
       })
     }
-    if (this.sparks.length > 500) this.sparks.splice(0, this.sparks.length - 500)
+    if (this.sparks.length > 220) this.sparks.splice(0, this.sparks.length - 220)
   }
 
   private drawSparks(dt: number) {

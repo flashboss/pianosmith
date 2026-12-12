@@ -970,6 +970,11 @@ type LiveSheetCache = {
 
 let liveSheetCache: LiveSheetCache | null = null
 
+/** Drop cached sheet layout when swapping songs so prior charts can GC. */
+export function clearLiveSheetCache() {
+  liveSheetCache = null
+}
+
 function measuresToMap(measures: MeasureEvents[]): Map<number, MeasureEvents> {
   const map = new Map<number, MeasureEvents>()
   for (let i = 0; i < measures.length; i++) map.set(i, measures[i])

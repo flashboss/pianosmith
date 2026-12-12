@@ -61,14 +61,44 @@ export async function persistDesktopSyncPrefs(): Promise<void> {
   }
 }
 
+/** Player UI open (gate hidden) — never zip the library on the main thread then. */
+function isPlayerUiOpen(): boolean {
+  if (typeof document === 'undefined') return false
+  const gate = document.querySelector('#gate')
+  return Boolean(gate && (gate as HTMLElement).hidden)
+}
+
 async function pushLibraryBackup(): Promise<void> {
   if (restoring || backupInFlight) return
   if (!(await ensureDesktopApi())) return
+  // Zipping ~80 songs (serialize + zipSync) is a multi-second main-thread stall.
+  // Doing that during Nuovo→Demo / playback freezes the UI ("a scatti" / blocco).
+  if (isPlayerUiOpen()) {
+    scheduleDesktopLibraryBackup(20_000)
+    return
+  }
   backupInFlight = true
   try {
     const count = await countLibrarySongs()
     if (count <= 0) return
+    // Let the current frame finish before heavy work.
+    await new Promise<void>((resolve) => {
+      if (typeof requestIdleCallback === 'function') {
+        requestIdleCallback(() => resolve(), { timeout: 5000 })
+      } else {
+        window.setTimeout(() => resolve(), 0)
+      }
+    })
+    if (isPlayerUiOpen()) {
+      scheduleDesktopLibraryBackup(20_000)
+      return
+    }
     const bytes = await exportLibraryZipBytes()
+    if (isPlayerUiOpen()) {
+      // User opened a song mid-export — skip upload, retry later.
+      scheduleDesktopLibraryBackup(20_000)
+      return
+    }
     await fetch(`${serverBase()}/api/desktop/library-backup`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/zip' },
@@ -85,10 +115,12 @@ async function pushLibraryBackup(): Promise<void> {
 export function scheduleDesktopLibraryBackup(delayMs = 2500): void {
   if (typeof window === 'undefined') return
   if (backupTimer != null) window.clearTimeout(backupTimer)
+  // Long debounce: backups must not race Nuovo/Demo clicks.
+  const delay = Math.max(delayMs, 12_000)
   backupTimer = window.setTimeout(() => {
     backupTimer = null
     void pushLibraryBackup()
-  }, delayMs)
+  }, delay)
 }
 
 async function restoreLibraryIfEmpty(state: DesktopState): Promise<boolean> {
@@ -136,5 +168,6 @@ export async function initDesktopPersistence(): Promise<void> {
   }
 
   // Keep Application Support warm even when IDB already had data (new install after port pin).
-  scheduleDesktopLibraryBackup(8000)
+  // Long delay so first-minute Nuovo/Demo play is never hit by a zip stall.
+  scheduleDesktopLibraryBackup(60_000)
 }

@@ -16,15 +16,21 @@ import type { DifficultyLevels, DifficultySheets, NoteEvent, RawNote } from './t
 
 export type PreparedLevel = {
   notes: NoteEvent[]
-  sheet: SheetAnalysis
+  /** Null until first use — building 11 sheet analyses up front froze song open. */
+  sheet: SheetAnalysis | null
 }
 
-/** Build note arrangements + sheet analysis for every difficulty (creation time). */
+/** Ensure sheet analysis exists for this level (mutates pack). */
+export function ensureLevelSheet(pack: PreparedLevel): SheetAnalysis {
+  if (!pack.sheet) pack.sheet = buildSheetAnalysis(pack.notes)
+  return pack.sheet
+}
+
+/** Build note arrangements; sheet analysis is deferred until ensureLevelSheet. */
 export function buildPreparedLevels(raw: RawNote[]): PreparedLevel[] {
-  const noteLevels = buildDifficultyLevels(raw)
-  return noteLevels.map((notes) => ({
+  return buildDifficultyLevels(raw).map((notes) => ({
     notes,
-    sheet: buildSheetAnalysis(notes),
+    sheet: null,
   }))
 }
 
@@ -40,7 +46,7 @@ export function preparedFromStored(
 }
 
 export function toStoredSheets(levels: PreparedLevel[]): DifficultySheets {
-  return levels.map((level) => toStoredSheetAnalysis(level.sheet))
+  return levels.map((level) => toStoredSheetAnalysis(ensureLevelSheet(level)))
 }
 
 export function toStoredNoteLevels(levels: PreparedLevel[]): DifficultyLevels {
@@ -61,10 +67,11 @@ export function ensurePreparedLevels(
   }
   if (isDifficultyLevels(levels)) {
     const notes = fromStoredLevels(levels)
+    // Sheets missing: defer analysis — only the active difficulty is built on apply.
     return {
       prepared: notes.map((levelNotes) => ({
         notes: levelNotes,
-        sheet: buildSheetAnalysis(levelNotes),
+        sheet: null,
       })),
       upgrade: true,
     }

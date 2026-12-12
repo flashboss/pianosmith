@@ -1,5 +1,5 @@
 import { t } from './i18n'
-import { LivePiano, makeSilentBuffer, notesDuration } from './piano'
+import { LivePiano, notesDuration } from './piano'
 import type { RawNote } from './types'
 
 const MIN_LOOP = 0.35
@@ -18,10 +18,16 @@ export class Player {
   private offset = 0
   private live = new LivePiano()
   private scheduler = 0
+  private transportWatch = 0
   private notes: RawNote[] = []
-  /** Original decoded audio when available; otherwise a silent timing buffer. */
+  /**
+   * Original decoded audio when available. MIDI/demo use a virtual clock
+   * (no full-length silent AudioBuffer — those allocations froze long songs).
+   */
   buffer: AudioBuffer | null = null
   private originalBuffer: AudioBuffer | null = null
+  /** Song length in seconds when there is no original audio buffer. */
+  private virtualDuration = 0
   soundSource: SoundSource = 'piano'
   playing = false
   rate = 1
@@ -84,16 +90,45 @@ export class Player {
 
   private startScheduler() {
     this.stopScheduler()
+    // Keep the audio lookahead topped up; 0.75s buffer tolerates main-thread stalls.
     this.scheduler = window.setInterval(() => {
       if (!this.playing || !this.ctx || !this.pianoGain || this.soundSource !== 'piano') return
       this.live.tick(this.ctx, this.pianoGain, this.currentTime, this.songToCtx, true)
-    }, 40)
+    }, 50)
   }
 
   private stopScheduler() {
     if (this.scheduler) {
       window.clearInterval(this.scheduler)
       this.scheduler = 0
+    }
+  }
+
+  private startTransportWatch(my: number) {
+    this.stopTransportWatch()
+    this.transportWatch = window.setInterval(() => {
+      if (my !== this.token || !this.playing || this.practiceFrozen) return
+      const end = this.loop ? this.effectiveLoopEnd() : this.duration
+      if (this.currentTime < end - 0.02) return
+      if (this.loop) {
+        this.offset = this.effectiveLoopStart()
+        this.playing = false
+        void this.play()
+        return
+      }
+      this.playing = false
+      this.offset = this.duration
+      this.stopScheduler()
+      this.live.stopAll()
+      this.stopTransportWatch()
+      this.onChange?.()
+    }, 40)
+  }
+
+  private stopTransportWatch() {
+    if (this.transportWatch) {
+      window.clearInterval(this.transportWatch)
+      this.transportWatch = 0
     }
   }
 
@@ -128,8 +163,9 @@ export class Player {
     this.notes = notes
     this.live.setNotes(notes)
     this.ensureGraph()
-    if (!this.originalBuffer && this.ctx) {
-      this.buffer = makeSilentBuffer(this.ctx, Math.max(1, notesDuration(notes)))
+    if (!this.originalBuffer) {
+      this.virtualDuration = Math.max(1, notesDuration(notes))
+      this.buffer = null
     }
     if (this.playing && this.soundSource === 'piano') this.syncLive(true)
   }
@@ -139,16 +175,16 @@ export class Player {
     this.live.clear()
   }
 
-  /** Set the original audio track (decoded). Pass null for MIDI/demo (silent clock). */
+  /** Set the original audio track (decoded). Pass null for MIDI/demo (virtual clock). */
   setOriginalBuffer(buffer: AudioBuffer | null) {
     this.ensureGraph()
     this.originalBuffer = buffer
     if (buffer) {
       this.buffer = buffer
-    } else if (this.ctx && this.notes.length) {
-      this.buffer = makeSilentBuffer(this.ctx, Math.max(1, notesDuration(this.notes)))
+      this.virtualDuration = buffer.duration
     } else {
       this.buffer = null
+      this.virtualDuration = this.notes.length ? Math.max(1, notesDuration(this.notes)) : 0
     }
   }
 
@@ -299,7 +335,8 @@ export class Player {
   }
 
   get duration(): number {
-    return this.buffer?.duration ?? 0
+    if (this.originalBuffer) return this.originalBuffer.duration
+    return this.virtualDuration
   }
 
   async decode(data: ArrayBuffer): Promise<AudioBuffer> {
@@ -322,6 +359,7 @@ export class Player {
   private stopSource() {
     this.token++
     this.stopScheduler()
+    this.stopTransportWatch()
     this.live.stopAll()
     const source = this.source
     this.source = null
@@ -340,7 +378,7 @@ export class Player {
   }
 
   async play() {
-    if (!this.buffer) return
+    if (this.duration <= 0) return
     await this.resume()
     if (!this.ctx || !this.bufferGain) return
 
@@ -348,44 +386,52 @@ export class Player {
       const start = this.effectiveLoopStart()
       const end = this.effectiveLoopEnd()
       if (this.offset < start || this.offset >= end - 0.02) this.offset = start
-    } else if (this.offset >= this.buffer.duration - 0.05) {
+    } else if (this.offset >= this.duration - 0.05) {
       this.offset = 0
     }
 
     this.stopSource()
     const my = ++this.token
-    const source = this.ctx.createBufferSource()
-    source.buffer = this.buffer
-    source.playbackRate.value = this.rate
-    source.connect(this.bufferGain)
-
-    const playOffset = this.offset
-    const slice =
-      this.loop && this.duration > 0
-        ? Math.max(MIN_LOOP, this.effectiveLoopEnd() - playOffset)
-        : undefined
-
-    source.onended = () => {
-      if (my !== this.token) return
-      this.source = null
-      this.stopScheduler()
-      this.live.stopAll()
-      if (this.loop) {
-        this.offset = this.effectiveLoopStart()
-        this.playing = false
-        void this.play()
-        return
-      }
-      this.playing = false
-      this.offset = this.duration
-      this.onChange?.()
-    }
-    this.source = source
     this.startedAt = this.ctx.currentTime
     this.playing = true
     this.practiceFrozen = false
-    if (slice != null) source.start(0, playOffset, slice)
-    else source.start(0, playOffset)
+
+    // Original audio (or muted clock while live piano plays over a recording).
+    if (this.buffer) {
+      const source = this.ctx.createBufferSource()
+      source.buffer = this.buffer
+      source.playbackRate.value = this.rate
+      source.connect(this.bufferGain)
+
+      const playOffset = this.offset
+      const slice =
+        this.loop && this.duration > 0
+          ? Math.max(MIN_LOOP, this.effectiveLoopEnd() - playOffset)
+          : undefined
+
+      source.onended = () => {
+        if (my !== this.token) return
+        this.source = null
+        this.stopScheduler()
+        this.live.stopAll()
+        if (this.loop) {
+          this.offset = this.effectiveLoopStart()
+          this.playing = false
+          void this.play()
+          return
+        }
+        this.playing = false
+        this.offset = this.duration
+        this.onChange?.()
+      }
+      this.source = source
+      if (slice != null) source.start(0, playOffset, slice)
+      else source.start(0, playOffset)
+    } else {
+      // MIDI / demo: AudioContext clock only — no silent PCM allocation.
+      this.startTransportWatch(my)
+    }
+
     if (this.soundSource === 'piano') {
       this.syncLive(true)
       this.startScheduler()
