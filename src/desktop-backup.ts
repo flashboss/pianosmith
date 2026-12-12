@@ -61,9 +61,11 @@ export async function persistDesktopSyncPrefs(): Promise<void> {
   }
 }
 
-/** Player UI open (gate hidden) — never zip the library on the main thread then. */
-function isPlayerUiOpen(): boolean {
+/** Player open or status overlay (transcription / prepare) — never zip then. */
+function shouldDeferLibraryBackup(): boolean {
   if (typeof document === 'undefined') return false
+  const status = document.querySelector('#status')
+  if (status && !(status as HTMLElement).hidden) return true
   const gate = document.querySelector('#gate')
   return Boolean(gate && (gate as HTMLElement).hidden)
 }
@@ -72,8 +74,8 @@ async function pushLibraryBackup(): Promise<void> {
   if (restoring || backupInFlight) return
   if (!(await ensureDesktopApi())) return
   // Zipping ~80 songs (serialize + zipSync) is a multi-second main-thread stall.
-  // Doing that during Nuovo→Demo / playback freezes the UI ("a scatti" / blocco).
-  if (isPlayerUiOpen()) {
+  // Doing that during Nuovo→Demo / playback / transcription freezes the UI.
+  if (shouldDeferLibraryBackup()) {
     scheduleDesktopLibraryBackup(20_000)
     return
   }
@@ -89,12 +91,18 @@ async function pushLibraryBackup(): Promise<void> {
         window.setTimeout(() => resolve(), 0)
       }
     })
-    if (isPlayerUiOpen()) {
+    if (shouldDeferLibraryBackup()) {
+      scheduleDesktopLibraryBackup(20_000)
+      return
+    }
+    // Re-check immediately before the heavy serialize/zip — a transcription may
+    // have started during the idle wait.
+    if (shouldDeferLibraryBackup()) {
       scheduleDesktopLibraryBackup(20_000)
       return
     }
     const bytes = await exportLibraryZipBytes()
-    if (isPlayerUiOpen()) {
+    if (shouldDeferLibraryBackup()) {
       // User opened a song mid-export — skip upload, retry later.
       scheduleDesktopLibraryBackup(20_000)
       return
@@ -106,6 +114,10 @@ async function pushLibraryBackup(): Promise<void> {
     })
     await persistDesktopSyncPrefs()
   } catch (error) {
+    if (error instanceof Error && error.message === 'BACKUP_DEFERRED') {
+      scheduleDesktopLibraryBackup(20_000)
+      return
+    }
     console.warn('[pianosmith] desktop library backup failed', error)
   } finally {
     backupInFlight = false

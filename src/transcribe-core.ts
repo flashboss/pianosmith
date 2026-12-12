@@ -10,6 +10,8 @@ export type TranscribeWorkerIn =
 
 export type TranscribeWorkerOut =
   | { type: 'progress'; id: number; phase: ProgressPhase; ratio: number | null }
+  /** Lightweight pulse so the main thread can detect a WebGL evaluateModel hang. */
+  | { type: 'heartbeat'; id: number; chunks: number }
   | { type: 'done'; id: number; notes: RawNote[]; backend: string }
   | { type: 'error'; id: number; message: string }
 
@@ -50,24 +52,33 @@ export async function runBasicPitch(
   basicPitch: import('@spotify/basic-pitch').BasicPitch,
   mono: AudioBuffer | Float32Array,
   onPercent: (percent: number) => void,
+  onHeartbeat?: (chunks: number) => void,
 ): Promise<{ frames: number[][]; onsets: number[][] }> {
   const frames: number[][] = []
   const onsets: number[][] = []
   let lastPosted = -1
-  await basicPitch.evaluateModel(
-    mono,
-    (frameChunk, onsetChunk) => {
-      appendRows(frames, frameChunk)
-      appendRows(onsets, onsetChunk)
-    },
-    (percent) => {
-      // Throttle progress posts so the UI thread is not flooded.
-      const bucket = Math.floor(percent * 40)
-      if (bucket === lastPosted && percent < 1) return
-      lastPosted = bucket
-      onPercent(percent)
-    },
-  )
+  let chunks = 0
+  onHeartbeat?.(0)
+  const beat = setInterval(() => onHeartbeat?.(chunks), 2000)
+  try {
+    await basicPitch.evaluateModel(
+      mono,
+      (frameChunk, onsetChunk) => {
+        appendRows(frames, frameChunk)
+        appendRows(onsets, onsetChunk)
+        chunks += 1
+        if (chunks === 1 || chunks % 8 === 0) onHeartbeat?.(chunks)
+      },
+      (percent) => {
+        const bucket = Math.floor(percent * 40)
+        if (bucket === lastPosted && percent < 1) return
+        lastPosted = bucket
+        onPercent(percent)
+      },
+    )
+  } finally {
+    clearInterval(beat)
+  }
   return { frames, onsets }
 }
 
@@ -109,7 +120,7 @@ export async function transcribeSamples(
   samples: Float32Array,
   modelUrl: string,
   onPhase: (phase: ProgressPhase, ratio: number | null) => void,
-  options: { forceCpu?: boolean } = {},
+  options: { forceCpu?: boolean; onHeartbeat?: (chunks: number) => void } = {},
 ): Promise<{ notes: RawNote[]; backend: TfBackend }> {
   let forceCpu = Boolean(options.forceCpu)
   const { BasicPitch, noteFramesToTime, outputToNotesPoly } = await import('@spotify/basic-pitch')
@@ -124,28 +135,32 @@ export async function transcribeSamples(
   let { basicPitch, backend } = await load(forceCpu ? 'cpu' : 'webgl')
 
   try {
-    onPhase('transcribing', 0)
-    const { frames, onsets } = await runBasicPitch(basicPitch, samples, (percent) => {
-      onPhase('transcribing', percent)
-    })
+    onPhase('transcribing', null)
+    const { frames, onsets } = await runBasicPitch(
+      basicPitch,
+      samples,
+      (percent) => onPhase('transcribing', percent <= 0 ? null : percent),
+      options.onHeartbeat,
+    )
+    onPhase('rebuildScore', null)
+    const notes = notesFromFrames(frames, onsets, noteFramesToTime, outputToNotesPoly)
     onPhase('rebuildScore', 1)
-    return {
-      notes: notesFromFrames(frames, onsets, noteFramesToTime, outputToNotesPoly),
-      backend,
-    }
+    return { notes, backend }
   } catch (error) {
     if (forceCpu || backend === 'cpu' || !isLikelyWebGlFailure(error)) throw error
     console.warn('Basic Pitch WebGL failed; retrying on CPU.', error)
     forceCpu = true
     ;({ basicPitch, backend } = await load('cpu'))
-    onPhase('transcribing', 0)
-    const { frames, onsets } = await runBasicPitch(basicPitch, samples, (percent) => {
-      onPhase('transcribing', percent)
-    })
+    onPhase('transcribing', null)
+    const { frames, onsets } = await runBasicPitch(
+      basicPitch,
+      samples,
+      (percent) => onPhase('transcribing', percent <= 0 ? null : percent),
+      options.onHeartbeat,
+    )
+    onPhase('rebuildScore', null)
+    const notes = notesFromFrames(frames, onsets, noteFramesToTime, outputToNotesPoly)
     onPhase('rebuildScore', 1)
-    return {
-      notes: notesFromFrames(frames, onsets, noteFramesToTime, outputToNotesPoly),
-      backend,
-    }
+    return { notes, backend }
   }
 }

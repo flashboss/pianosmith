@@ -332,63 +332,61 @@ export function colorFor(hand: Hand, midi: number): [number, number, number] {
   return palette[midi % palette.length]
 }
 
-/** Groups of notes that ever sound together (overlap graph components). */
-function overlapClusters(notes: NoteEvent[]): number[][] {
-  const n = notes.length
-  const parent = Array.from({ length: n }, (_, index) => index)
-  const find = (index: number): number => {
-    let root = index
-    while (parent[root] !== root) root = parent[root]
-    let cursor = index
-    while (parent[cursor] !== root) {
-      const next = parent[cursor]
-      parent[cursor] = root
-      cursor = next
-    }
-    return root
-  }
-  const unite = (a: number, b: number) => {
-    const ra = find(a)
-    const rb = find(b)
-    if (ra !== rb) parent[rb] = ra
-  }
-
-  for (let i = 0; i < n; i++) {
-    for (let j = i + 1; j < n; j++) {
-      if (notes[j].start >= notes[i].end) break
-      if (notes[i].end > notes[j].start && notes[j].end > notes[i].start) unite(i, j)
-    }
-  }
-
-  const groups = new Map<number, number[]>()
-  for (let i = 0; i < n; i++) {
-    const root = find(i)
-    const list = groups.get(root)
-    if (list) list.push(i)
-    else groups.set(root, [i])
-  }
-  return [...groups.values()]
-}
-
 /**
- * Inside one overlap cluster, every simultaneous slice must be two-hand playable.
- * Instantaneous chords that cannot be covered lose the quietest excess notes.
+ * Drop unplayable simultaneous pitches and seed left/right hands.
+ * Sweep-line over the whole song — the old overlap-component path went O(n²)
+ * when Basic Pitch produced one giant connected cluster (UI froze on
+ * "Trascrivo le note…").
  */
-function enforceClusterPlayable(notes: NoteEvent[], indices: number[]): void {
-  const members = indices.map((index) => notes[index])
-  const times = [...new Set(members.flatMap((note) => [note.start, note.end]))].sort((a, b) => a - b)
+function enforcePlayableSweep(notes: NoteEvent[]): void {
+  const n = notes.length
+  if (!n) return
+
+  type Ev = { t: number; kind: number; index: number }
+  const events: Ev[] = new Array(n * 2)
+  let p = 0
+  for (let i = 0; i < n; i++) {
+    events[p++] = { t: notes[i].start, kind: 0, index: i }
+    events[p++] = { t: notes[i].end, kind: 1, index: i }
+  }
+  // Ends before starts at the same t so open intervals match the old midpoint checks.
+  events.sort((a, b) => a.t - b.t || b.kind - a.kind || a.index - b.index)
+
   const dropped = new Set<number>()
+  const active = new Set<number>()
+  let lastPitchKey = ''
+  let lastSplit = 60
+  let lastKeep: Set<number> | null = null
 
-  for (let t = 0; t < times.length - 1; t++) {
-    const stamp = (times[t] + times[t + 1]) / 2
-    const sounding = indices.filter((index) => {
-      if (dropped.has(index)) return false
-      const note = notes[index]
-      return note.start <= stamp && note.end > stamp
-    })
-    if (sounding.length === 0) continue
+  const enforceActive = () => {
+    if (active.size < 2) return
+    const sounding: number[] = []
+    for (const index of active) {
+      if (!dropped.has(index)) sounding.push(index)
+    }
+    if (sounding.length < 2) return
 
-    const pitches = [...new Set(sounding.map((index) => notes[index].midi))]
+    const pitchSet = new Set<number>()
+    for (const index of sounding) pitchSet.add(notes[index].midi)
+    const pitches = [...pitchSet]
+    pitches.sort((a, b) => a - b)
+    const pitchKey = pitches.join(',')
+    if (pitchKey === lastPitchKey && lastKeep) {
+      for (const index of sounding) {
+        const midi = notes[index].midi
+        if (!lastKeep.has(midi)) {
+          dropped.add(index)
+          continue
+        }
+        const hand: Hand = midi < lastSplit ? 'left' : 'right'
+        if (notes[index].hand !== hand) {
+          notes[index].hand = hand
+          notes[index].color = colorFor(hand, midi)
+        }
+      }
+      return
+    }
+
     const velocityOf = (midi: number) => {
       let best = 0
       for (const index of sounding) {
@@ -398,7 +396,9 @@ function enforceClusterPlayable(notes: NoteEvent[], indices: number[]): void {
     }
     const plan = playablePitches(pitches, velocityOf)
     const keepSet = new Set(plan.keep)
-
+    lastPitchKey = pitchKey
+    lastSplit = plan.split
+    lastKeep = keepSet
     for (const index of sounding) {
       if (!keepSet.has(notes[index].midi)) {
         dropped.add(index)
@@ -410,30 +410,21 @@ function enforceClusterPlayable(notes: NoteEvent[], indices: number[]): void {
     }
   }
 
-  // Re-assign hands from each note's own simultaneous peers (not the whole cluster).
-  for (const index of indices) {
-    if (dropped.has(index)) continue
-    const note = notes[index]
-    const peers = indices.filter((other) => {
-      if (dropped.has(other)) return false
-      return notes[other].start < note.end && notes[other].end > note.start
-    })
-    const pitches = [...new Set(peers.map((other) => notes[other].midi))]
-    const velocityOf = (midi: number) => {
-      let best = 0
-      for (const other of peers) {
-        if (notes[other].midi === midi) best = Math.max(best, notes[other].velocity)
-      }
-      return best
+  let i = 0
+  while (i < events.length) {
+    const t = events[i].t
+    let started = false
+    while (i < events.length && events[i].t === t && events[i].kind === 1) {
+      active.delete(events[i].index)
+      i += 1
     }
-    const plan = playablePitches(pitches, velocityOf)
-    if (!plan.keep.includes(note.midi)) {
-      dropped.add(index)
-      continue
+    while (i < events.length && events[i].t === t && events[i].kind === 0) {
+      active.add(events[i].index)
+      started = true
+      i += 1
     }
-    const hand: Hand = note.midi < plan.split ? 'left' : 'right'
-    note.hand = hand
-    note.color = colorFor(hand, note.midi)
+    // Only re-check when notes begin — endings only shrink the chord.
+    if (started) enforceActive()
   }
 
   for (const index of dropped) {
@@ -481,6 +472,8 @@ function homeFromNotes(active: NoteEvent[], fallback: number): number {
 /**
  * Chronological pass that mirrors engine reach / crossing reassignment so
  * hand (and cool/warm color) match what the animated hands will play.
+ * Sweep-line active sets — the old per-timestamp O(n) filter froze dense songs
+ * right after "Trascrivo le note…".
  */
 function assignHandsLikeEngine(notes: NoteEvent[]): void {
   if (notes.length === 0) return
@@ -502,14 +495,44 @@ function assignHandsLikeEngine(notes: NoteEvent[]): void {
     ),
   ].sort((a, b) => a - b)
 
-  const activeFor = (side: Hand, time: number) =>
-    notes.filter(
-      (note) => note.hand === side && time >= note.start - 0.11 && time < note.end + 0.02,
-    )
+  type Bound = { t: number; enter: boolean; note: NoteEvent }
+  const bounds: Bound[] = []
+  for (const note of notes) {
+    bounds.push({ t: note.start - 0.11, enter: true, note })
+    bounds.push({ t: note.end + 0.02, enter: false, note })
+  }
+  // Leaves before enters at the same t so `time < end+0.02` stays exact.
+  bounds.sort((a, b) => a.t - b.t || Number(a.enter) - Number(b.enter))
+
+  const activeLeft = new Set<NoteEvent>()
+  const activeRight = new Set<NoteEvent>()
+  let boundIndex = 0
+
+  const placeActive = (note: NoteEvent) => {
+    activeLeft.delete(note)
+    activeRight.delete(note)
+    if (note.hand === 'left') activeLeft.add(note)
+    else activeRight.add(note)
+  }
+
+  const syncActiveTo = (time: number) => {
+    while (boundIndex < bounds.length) {
+      const bound = bounds[boundIndex]
+      if (bound.enter) {
+        if (bound.t > time) break
+        placeActive(bound.note)
+      } else {
+        if (bound.t > time) break
+        activeLeft.delete(bound.note)
+        activeRight.delete(bound.note)
+      }
+      boundIndex += 1
+    }
+  }
 
   const tryMove = (fromSide: Hand, toSide: Hand, time: number) => {
-    const fromNotes = activeFor(fromSide, time)
-    const toNotes = activeFor(toSide, time)
+    const fromNotes = fromSide === 'left' ? [...activeLeft] : [...activeRight]
+    const toNotes = toSide === 'left' ? [...activeLeft] : [...activeRight]
     if (fromNotes.length === 0 || toNotes.length >= 5) return
 
     const fromPose = fromSide === 'left' ? leftPose : rightPose
@@ -557,17 +580,21 @@ function assignHandsLikeEngine(notes: NoteEvent[]): void {
 
       note.hand = toSide
       note.color = colorFor(toSide, note.midi)
+      placeActive(note)
       toMidis.push(note.midi)
       toNotes.push(note)
+      const fromIdx = fromNotes.indexOf(note)
+      if (fromIdx >= 0) fromNotes.splice(fromIdx, 1)
     }
   }
 
   for (const time of times) {
+    syncActiveTo(time)
     tryMove('left', 'right', time)
     tryMove('right', 'left', time)
 
-    const leftNotes = activeFor('left', time)
-    const rightNotes = activeFor('right', time)
+    const leftNotes = [...activeLeft]
+    const rightNotes = [...activeRight]
     const crossed =
       handsPitchCrossed(leftNotes, rightNotes) ||
       (leftNotes.length > 0 && rightNotes.length > 0 && leftHome > rightHome - 0.35)
@@ -601,6 +628,7 @@ function assignHandsLikeEngine(notes: NoteEvent[]): void {
               if (note.hand === hand) continue
               note.hand = hand
               note.color = colorFor(hand, note.midi)
+              placeActive(note)
             }
             crossStartedAt = null
           } else {
@@ -612,10 +640,8 @@ function assignHandsLikeEngine(notes: NoteEvent[]): void {
       }
     }
 
-    const leftActive = activeFor('left', time)
-    const rightActive = activeFor('right', time)
-    leftHome = homeFromNotes(leftActive, leftHome)
-    rightHome = homeFromNotes(rightActive, rightHome)
+    leftHome = homeFromNotes([...activeLeft], leftHome)
+    rightHome = homeFromNotes([...activeRight], rightHome)
     if (leftHome > rightHome - 1) {
       const mid = (leftHome + rightHome) / 2
       leftHome = mid - 3
@@ -652,9 +678,7 @@ export function prepareNotes(raw: RawNote[]): NoteEvent[] {
     hit: false,
   }))
 
-  for (const cluster of overlapClusters(notes)) {
-    enforceClusterPlayable(notes, cluster)
-  }
+  enforcePlayableSweep(notes)
   // Same reach / crossing calc the animated hands use — freeze cool/warm from it.
   assignHandsLikeEngine(notes)
 
@@ -733,29 +757,79 @@ export function clampDifficulty(level: number): number {
 /**
  * Importance for thinning: favor melody (top voice), bass roots, longer and louder
  * notes; demote short inner voices and ornaments.
+ * Sweep-line O(n log n) — the old per-note O(n) scan froze transcription on dense songs.
  */
-function noteImportance(notes: NoteEvent[], index: number): number {
-  const note = notes[index]
-  const dur = Math.max(0.01, note.end - note.start)
-  const t = note.start + Math.min(0.04, dur * 0.25)
-  let maxM = note.midi
-  let minM = note.midi
+function computeImportances(notes: NoteEvent[]): Float64Array {
+  const n = notes.length
+  const scores = new Float64Array(n)
+  if (!n) return scores
+
+  type Point = { t: number; kind: number; midi: number; index: number }
+  // kind: 0 = note start, 1 = probe query, 2 = note end
+  const points: Point[] = new Array(n * 3)
+  let p = 0
+  for (let i = 0; i < n; i++) {
+    const note = notes[i]
+    const dur = Math.max(0.01, note.end - note.start)
+    const probe = note.start + Math.min(0.04, dur * 0.25)
+    points[p++] = { t: note.start, kind: 0, midi: note.midi, index: i }
+    points[p++] = { t: probe, kind: 1, midi: note.midi, index: i }
+    points[p++] = { t: note.end, kind: 2, midi: note.midi, index: i }
+  }
+  points.sort((a, b) => a.t - b.t || a.kind - b.kind || a.index - b.index)
+
+  const count = new Map<number, number>()
   let voices = 0
-  for (const other of notes) {
-    if (other.start <= t && other.end > t) {
-      voices += 1
-      if (other.midi > maxM) maxM = other.midi
-      if (other.midi < minM) minM = other.midi
+  let maxM = -Infinity
+  let minM = Infinity
+  const refreshExtremes = () => {
+    maxM = -Infinity
+    minM = Infinity
+    for (const midi of count.keys()) {
+      if (midi > maxM) maxM = midi
+      if (midi < minM) minM = midi
     }
   }
+  const add = (midi: number) => {
+    const prev = count.get(midi) ?? 0
+    count.set(midi, prev + 1)
+    if (prev === 0) {
+      if (midi > maxM) maxM = midi
+      if (midi < minM) minM = midi
+    }
+    voices += 1
+  }
+  const remove = (midi: number) => {
+    const prev = count.get(midi) ?? 0
+    if (prev <= 1) {
+      count.delete(midi)
+      if (midi === maxM || midi === minM) refreshExtremes()
+    } else {
+      count.set(midi, prev - 1)
+    }
+    voices -= 1
+  }
 
-  let score = note.velocity * (0.45 + Math.sqrt(dur))
-  if (note.midi === maxM) score *= note.hand === 'right' ? 2.15 : 1.75
-  else if (note.midi === minM) score *= 1.7
-  else score *= Math.max(0.32, 1.05 - 0.14 * Math.max(0, voices - 2))
-  if (dur < 0.09) score *= 0.4
-  else if (dur > 0.5) score *= 1.28
-  return score
+  for (const point of points) {
+    if (point.kind === 0) {
+      add(point.midi)
+      continue
+    }
+    if (point.kind === 2) {
+      remove(point.midi)
+      continue
+    }
+    const note = notes[point.index]
+    const dur = Math.max(0.01, note.end - note.start)
+    let score = note.velocity * (0.45 + Math.sqrt(dur))
+    if (note.midi === maxM) score *= note.hand === 'right' ? 2.15 : 1.75
+    else if (note.midi === minM) score *= 1.7
+    else score *= Math.max(0.32, 1.05 - 0.14 * Math.max(0, voices - 2))
+    if (dur < 0.09) score *= 0.4
+    else if (dur > 0.5) score *= 1.28
+    scores[point.index] = score
+  }
+  return scores
 }
 
 /**
@@ -808,17 +882,21 @@ export function simplifyByDifficulty(notes: NoteEvent[], level: number): NoteEve
   const ratio = lv <= 0 ? 0.02 : (lv / 10) ** 1.45
   const windowSec =
     lv <= 0 ? 2.35 : lv === 1 ? 1.55 : lv === 2 ? 1.15 : 0.34 + (10 - lv) * 0.11
-  const scores = new Float64Array(notes.length)
-  for (let i = 0; i < notes.length; i++) scores[i] = noteImportance(notes, i)
+  const scores = computeImportances(notes)
 
   const keep = new Set<number>()
   const duration = notes.reduce((max, note) => Math.max(max, note.end), 0)
+  // Notes are start-sorted from prepareNotes — two pointers avoid O(windows×n).
+  let lo = 0
+  let hi = 0
   for (let t = 0; t < duration + 1e-9; t += windowSec) {
+    const end = t + windowSec
+    while (lo < notes.length && notes[lo].start < t) lo += 1
+    if (hi < lo) hi = lo
+    while (hi < notes.length && notes[hi].start < end) hi += 1
+    if (hi <= lo) continue
     const idxs: number[] = []
-    for (let i = 0; i < notes.length; i++) {
-      if (notes[i].start >= t && notes[i].start < t + windowSec) idxs.push(i)
-    }
-    if (idxs.length === 0) continue
+    for (let i = lo; i < hi; i++) idxs.push(i)
     idxs.sort((a, b) => scores[b] - scores[a] || notes[a].start - notes[b].start || a - b)
     // Level 0: one skeleton note per window. From 1 up, scale toward the local density.
     const quota = lv <= 0 ? 1 : Math.max(1, Math.round(idxs.length * ratio))

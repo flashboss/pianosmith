@@ -70,10 +70,12 @@ import { Player, type SoundSource } from './player'
 import { canRecord, recordSong } from './record'
 import {
   buildPreparedLevels,
+  buildPreparedLevelsAsync,
   ensureLevelSheet,
   ensurePreparedLevels,
-  toStoredNoteLevels,
-  toStoredSheets,
+  materializeLevel,
+  toStoredNoteLevelsAsync,
+  toStoredSheetsAsync,
   type PreparedLevel,
 } from './prepare'
 import { sheetMetaLabel } from './sheet-scroll'
@@ -493,17 +495,32 @@ function activePreparedLevel(): PreparedLevel | null {
   return preparedLevels[level] ?? preparedLevels[10] ?? null
 }
 
-function applyPreparedLevel(pack: PreparedLevel) {
+function applyPreparedLevel(pack: PreparedLevel, options?: { deferSheet?: boolean }) {
+  // Notes first; sheet analysis can wait a tick so song open stays snappy.
+  materializeLevel(pack)
   const active = cloneLevelNotes(pack.notes)
-  const sheet = ensureLevelSheet(pack)
   notes = active
-  songMeta = sheetMetaLabel(sheet)
   viz.setNotes(active)
-  viz.setSheetAnalysis(sheet)
   titleNameEl.textContent = songTitle
-  titleMetaEl.textContent = songMeta
   player?.setNotes(active)
   markVizDirty()
+
+  const finishSheet = () => {
+    const sheet = ensureLevelSheet(pack)
+    songMeta = sheetMetaLabel(sheet)
+    titleMetaEl.textContent = songMeta
+    viz.setSheetAnalysis(sheet)
+    markVizDirty()
+  }
+
+  if (options?.deferSheet && !pack.sheet) {
+    songMeta = ''
+    titleMetaEl.textContent = songMeta
+    viz.setSheetAnalysis(null)
+    window.setTimeout(finishSheet, 0)
+  } else {
+    finishSheet()
+  }
 }
 
 function applyDifficulty(next: number) {
@@ -628,7 +645,9 @@ function setStatus(text: string, ratio: number | null) {
   statusEl.hidden = false
   statusText.textContent = text
   centerPlay.hidden = true
-  if (ratio == null) {
+  // Basic Pitch often reports 0% for a long time — a stuck 0% bar looks frozen.
+  // Keep the indeterminate slide until there is real progress.
+  if (ratio == null || ratio < 0.03) {
     statusFill.classList.add('indeterminate')
     statusFill.style.width = '40%'
   } else {
@@ -807,7 +826,7 @@ async function startSong(
   transport.clearLoopRange()
   await transport.setRate(1)
   if (!alive()) return
-  applyPreparedLevel(activePreparedLevel() ?? fullPack)
+  applyPreparedLevel(activePreparedLevel() ?? fullPack, { deferSheet: true })
   gate.hidden = true
   syncGateDismiss()
   hideStatus()
@@ -837,10 +856,15 @@ async function rememberSong(input: {
   duration: number
 }) {
   try {
+    // Materialize the other 10 difficulties + sheet analyses off the critical path
+    // so opening after transcription does not freeze on "Trascrivo le note…".
+    // Sequential: both helpers mutate the same PreparedLevel packs.
+    const storedLevels = await toStoredNoteLevelsAsync(input.levels)
+    const storedSheets = await toStoredSheetsAsync(input.levels)
     await saveLibrarySong({
       ...input,
-      levels: toStoredNoteLevels(input.levels),
-      sheets: toStoredSheets(input.levels),
+      levels: storedLevels,
+      sheets: storedSheets,
     })
     clearDeletedSong({ source: input.source, id: '' })
     await refreshLibraryButton()
@@ -1383,12 +1407,17 @@ async function loadSaved(id: string) {
       await startSong(song.title, prepared, audio, job.alive)
     }
     if (upgrade && job.alive()) {
-      void putLibrarySong({
-        ...song,
-        levels: toStoredNoteLevels(prepared),
-        sheets: toStoredSheets(prepared),
-        updatedAt: Date.now(),
-      })
+      void (async () => {
+        const storedLevels = await toStoredNoteLevelsAsync(prepared)
+        const storedSheets = await toStoredSheetsAsync(prepared)
+        if (!job.alive()) return
+        await putLibrarySong({
+          ...song,
+          levels: storedLevels,
+          sheets: storedSheets,
+          updatedAt: Date.now(),
+        })
+      })()
     }
   } catch (error) {
     if (!job.alive()) return
@@ -1420,7 +1449,9 @@ async function loadFile(file: File) {
       setStatus(t('readingMidi'), null)
       const bytes = await file.arrayBuffer()
       const parsed = notesFromMidi(bytes)
-      const levels = buildPreparedLevels(parsed.notes)
+      if (!job.alive()) return
+      setStatus(t('rebuildScore'), null)
+      const levels = await buildPreparedLevelsAsync(parsed.notes)
       if (!job.alive()) return
       const title = file.name.replace(/\.(mid|midi)$/i, '') || parsed.title
       await startSong(title, levels, null, job.alive)
@@ -1452,7 +1483,9 @@ async function loadFile(file: File) {
     )
     if (!job.alive()) return
     const title = file.name.replace(/\.[^.]+$/, '') || 'Audio'
-    const levels = buildPreparedLevels(raw)
+    setStatus(t('rebuildScore'), null)
+    const levels = await buildPreparedLevelsAsync(raw)
+    if (!job.alive()) return
     await startSong(title, levels, audio, job.alive)
     if (job.alive()) {
       void rememberSong({
@@ -1494,7 +1527,9 @@ async function loadLink(url: string) {
     if (midi) {
       setStatus(t('readingMidi'), null)
       const parsed = notesFromMidi(bytes)
-      const levels = buildPreparedLevels(parsed.notes)
+      if (!job.alive()) return
+      setStatus(t('rebuildScore'), null)
+      const levels = await buildPreparedLevelsAsync(parsed.notes)
       if (!job.alive()) return
       const title = downloaded.title || parsed.title
       await startSong(title, levels, null, job.alive)
@@ -1524,7 +1559,9 @@ async function loadLink(url: string) {
       job.signal,
     )
     if (!job.alive()) return
-    const levels = buildPreparedLevels(raw)
+    setStatus(t('rebuildScore'), null)
+    const levels = await buildPreparedLevelsAsync(raw)
+    if (!job.alive()) return
     await startSong(downloaded.title, levels, audio, job.alive)
     if (job.alive()) {
       void rememberSong({
@@ -3510,6 +3547,7 @@ if (import.meta.env.DEV) {
       },
       prepareNotes,
       buildPreparedLevels,
+      buildPreparedLevelsAsync,
       simplifyByDifficulty,
       transcribeAudio,
       notesDuration,

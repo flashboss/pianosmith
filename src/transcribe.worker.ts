@@ -25,7 +25,14 @@ self.onmessage = (event: MessageEvent<TranscribeWorkerIn>) => {
           const out: TranscribeWorkerOut = { type: 'progress', id, phase, ratio }
           self.postMessage(out)
         },
-        { forceCpu },
+        {
+          forceCpu,
+          onHeartbeat: (chunks) => {
+            if (activeId !== id) return
+            const out: TranscribeWorkerOut = { type: 'heartbeat', id, chunks }
+            self.postMessage(out)
+          },
+        },
       )
       if (activeId !== id) return
       const out: TranscribeWorkerOut = {

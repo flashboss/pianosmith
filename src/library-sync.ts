@@ -1048,6 +1048,14 @@ export async function buildLibraryBundle(): Promise<{
   const manifestSongs: LibraryBundle['songs'] = []
 
   for (let i = 0; i < songs.length; i++) {
+    // Abort if the player started a transcription/open — serializeNotesPayload on
+    // ~80 songs freezes the tab while status says "Trascrivo le note…".
+    if (typeof document !== 'undefined') {
+      const status = document.querySelector('#status')
+      if (status && !(status as HTMLElement).hidden) {
+        throw new Error('BACKUP_DEFERRED')
+      }
+    }
     const song = songs[i]
     const fileId = safeFileId(song.id)
     const ext = extensionFor(song.mime, song.kind)
@@ -1073,7 +1081,7 @@ export async function buildLibraryBundle(): Promise<{
       media: mediaName,
       notes: notesName,
     })
-    if (i > 0 && i % 4 === 0) await new Promise<void>((r) => window.setTimeout(r, 0))
+    if (i > 0 && i % 2 === 0) await new Promise<void>((r) => window.setTimeout(r, 0))
   }
 
   const deleted = mergeDeletedMaps(readTombstones())
