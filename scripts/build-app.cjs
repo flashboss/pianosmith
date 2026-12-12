@@ -480,7 +480,7 @@ fi
 
 function writeSwiftMacLauncher(launcherPath) {
   // Mirrors myhomegames-server dock / menu bar launcher: About, Open at Login,
-  // status item, localized strings, dock menu, reopen → browser.
+  // status item, localized strings, dock menu. Dock click does not steal browser focus.
   const focusJxaPath = path.join(__dirname, 'mac-focus-frontend.jxa')
   const focusJxa = fs
     .readFileSync(focusJxaPath, 'utf8')
@@ -849,9 +849,9 @@ ${focusJxa}
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        // Dock click: gentle focus of an existing tab, otherwise open one.
-        openBrowser(port: resolveLivePort() ?? preferredPort, allowCreate: true)
-        return false
+        // Dock click: do nothing. Focusing/switching the browser tab from here
+        // is unreliable; launch + menu "Open in Browser" already point at the right URL.
+        return true
     }
 
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
@@ -1145,7 +1145,7 @@ function createMacApp(binaryPath) {
   <key>NSHighResolutionCapable</key><true/>
   <key>LSApplicationCategoryType</key><string>public.app-category.music</string>
   <key>NSAppleEventsUsageDescription</key>
-  <string>PianoSmith focuses your existing browser tab when you click the Dock icon, or opens one if needed.</string>
+  <string>PianoSmith may open or focus your browser so the local app UI can load.</string>
 </dict>
 </plist>
 `
