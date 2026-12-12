@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#050505" />
+    <meta
+      name="description"
+      content="Privacy notice for PianoSmith — how the app and website handle your data."
+    />
+    <meta property="og:title" content="Privacy — PianoSmith" />
+    <meta
+      property="og:description"
+      content="Transcription and your library stay on your device. No accounts, ads, or analytics trackers."
+    />
+    <meta property="og:image" content="https://pianosmith.vige.it/hero-piano.jpg" />
+    <title>Privacy — PianoSmith</title>
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600&family=Syne:wght@700;800&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="styles.css" />
+    <script src="i18n.js" defer></script>
+  </head>
+  <body class="article-page" data-i18n-title="privacyTitle">
+    <header class="article-top">
+      <a class="brand-link" href="./">PianoSmith</a>
+      <a class="back-link" href="./" data-i18n="newsHome">← Home</a>
+    </header>
+
+    <main class="article">
+      <p class="article-meta">
+        <time datetime="2026-12-12">12 Dec 2026</time>
+      </p>
+      <h1 data-i18n="privacyTitle">Privacy notice</h1>
+      <p class="lede" data-i18n="privacyLede">
+        PianoSmith is built to work on your device. This page explains what stays local, what may leave your computer when you choose optional features, and what this website does.
+      </p>
+
+      <section>
+        <h2 data-i18n="privacyWhoTitle">Who we are</h2>
+        <p data-i18n="privacyWhoBody">
+          PianoSmith is developed by Luca Stancapiano. The open-source project is published on GitHub. This notice covers the PianoSmith applications (web, desktop, Android, TV) and the website at pianosmith.vige.it.
+        </p>
+      </section>
+
+      <section>
+        <h2 data-i18n="privacyLocalTitle">What stays on your device</h2>
+        <p data-i18n="privacyLocalBody">
+          Audio and MIDI you open are processed locally for transcription and playback. Saved songs, folders, and preferences are stored in your browser or app storage (for example IndexedDB and localStorage) on that device. Desktop builds may also keep a library backup in the application data folder on your computer. We do not operate a PianoSmith account system and we do not upload your songs to our servers.
+        </p>
+      </section>
+
+      <section>
+        <h2 data-i18n="privacyOptionalTitle">Optional network features</h2>
+        <p data-i18n="privacyOptionalBody">
+          If you paste a music link or search YouTube, the local PianoSmith helper on your computer may download audio using tools such as yt-dlp. That traffic goes to the streaming services you asked for, not to a PianoSmith cloud. MIDI and library bridges between your own devices use the PianoSmith server you configure (usually on your LAN). Checking for updates may contact GitHub Releases. Shared-folder sync only writes to the folder you choose.
+        </p>
+      </section>
+
+      <section>
+        <h2 data-i18n="privacySiteTitle">This website</h2>
+        <p data-i18n="privacySiteBody">
+          The marketing site is a static page. It may load fonts from Google Fonts. Hosting and delivery may produce standard technical logs at the infrastructure level (for example IP address and request time). We do not embed advertising or third-party analytics trackers on this site.
+        </p>
+      </section>
+
+      <section>
+        <h2 data-i18n="privacyNoTitle">What we do not do</h2>
+        <p data-i18n="privacyNoBody">
+          We do not sell personal data. We do not show ads. We do not require registration. Transcription models run on your device (or in a worker in your browser), not on a PianoSmith transcription cloud.
+        </p>
+      </section>
+
+      <section>
+        <h2 data-i18n="privacyRightsTitle">Your choices</h2>
+        <p data-i18n="privacyRightsBody">
+          You can clear site or app data in your browser or OS settings, delete saved songs in the app, unlink a sync folder, or uninstall the application. For questions about this notice, open an issue on the GitHub repository or contact the author through that project page.
+        </p>
+      </section>
+
+      <section>
+        <h2 data-i18n="privacyChangesTitle">Changes</h2>
+        <p data-i18n="privacyChangesBody">
+          If this notice changes in a meaningful way, we will update this page and the date above.
+        </p>
+      </section>
+    </main>
+
+    <footer>
+      <p data-i18n="licenseLine">MIT License · © 2026 Luca Stancapiano</p>
+      <p>
+        <a href="https://github.com/flashboss/pianosmith" data-i18n="source">Source</a>
+        ·
+        <a href="https://github.com/flashboss/pianosmith/blob/main/LICENSE" data-i18n="license">License</a>
+        ·
+        <a href="./privacy.html" data-i18n="privacy">Privacy</a>
+      </p>
+    </footer>
+  </body>
+</html>
