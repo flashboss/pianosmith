@@ -103,7 +103,11 @@
       privacyRightsTitle: 'Your choices',
       privacyRightsBody: 'You can clear site or app data in your browser or OS settings, delete saved songs in the app, unlink a sync folder, or uninstall the application. For questions about this notice, open an issue on the GitHub repository or contact the author through that project page.',
       privacyChangesTitle: 'Changes',
-      privacyChangesBody: 'If this notice changes in a meaningful way, we will update this page and the date above.'
+      privacyChangesBody: 'If this notice changes in a meaningful way, we will update this page and the date above.',
+      privacyDescription: 'Privacy notice for PianoSmith — how the app and website handle your data.',
+      privacyOgDescription: 'Transcription and your library stay on your device. No accounts, ads, or analytics trackers.',
+      privacyDate: '12 Dec 2026',
+      privacyLangLabel: 'Language'
     },
     it: {
       description:
@@ -207,7 +211,11 @@
       privacyRightsTitle: 'Le tue scelte',
       privacyRightsBody: 'Puoi cancellare i dati del sito o dell’app dalle impostazioni del browser o del sistema, eliminare i brani salvati nell’app, scollegare una cartella di sync o disinstallare l’applicazione. Per domande su questa informativa, apri una issue sul repository GitHub o contatta l’autore da quella pagina del progetto.',
       privacyChangesTitle: 'Modifiche',
-      privacyChangesBody: 'Se questa informativa cambia in modo rilevante, aggiorneremo questa pagina e la data sopra.'
+      privacyChangesBody: 'Se questa informativa cambia in modo rilevante, aggiorneremo questa pagina e la data sopra.',
+      privacyDescription: 'Informativa sulla privacy di PianoSmith — come l’app e il sito trattano i tuoi dati.',
+      privacyOgDescription: 'Trascrizione e libreria restano sul tuo dispositivo. Niente account, pubblicità o tracker analitici.',
+      privacyDate: '12 dic 2026',
+      privacyLangLabel: 'Lingua'
     },
     fr: {
       description:
@@ -282,7 +290,11 @@
       privacyRightsTitle: 'Vos choix',
       privacyRightsBody: 'Vous pouvez effacer les données du site ou de l’app dans les réglages du navigateur ou du système, supprimer les morceaux dans l’app, détacher un dossier de sync ou désinstaller l’application. Pour toute question, ouvrez une issue sur le dépôt GitHub ou contactez l’auteur via cette page de projet.',
       privacyChangesTitle: 'Modifications',
-      privacyChangesBody: 'Si cet avis change de façon significative, nous mettrons à jour cette page et la date ci-dessus.'
+      privacyChangesBody: 'Si cet avis change de façon significative, nous mettrons à jour cette page et la date ci-dessus.',
+      privacyDescription: 'Avis de confidentialité de PianoSmith — comment l’app et le site traitent vos données.',
+      privacyOgDescription: 'La transcription et votre bibliothèque restent sur votre appareil. Pas de comptes, pubs ni trackers.',
+      privacyDate: '12 déc. 2026',
+      privacyLangLabel: 'Langue'
     },
     es: {
       description:
@@ -357,7 +369,11 @@
       privacyRightsTitle: 'Tus opciones',
       privacyRightsBody: 'Puedes borrar los datos del sitio o de la app en los ajustes del navegador o del sistema, eliminar canciones guardadas, desvincular una carpeta de sync o desinstalar la aplicación. Para preguntas sobre este aviso, abre un issue en el repositorio de GitHub o contacta al autor desde esa página del proyecto.',
       privacyChangesTitle: 'Cambios',
-      privacyChangesBody: 'Si este aviso cambia de forma relevante, actualizaremos esta página y la fecha de arriba.'
+      privacyChangesBody: 'Si este aviso cambia de forma relevante, actualizaremos esta página y la fecha de arriba.',
+      privacyDescription: 'Aviso de privacidad de PianoSmith — cómo la app y el sitio tratan tus datos.',
+      privacyOgDescription: 'La transcripción y tu biblioteca se quedan en tu dispositivo. Sin cuentas, anuncios ni rastreadores.',
+      privacyDate: '12 dic 2026',
+      privacyLangLabel: 'Idioma'
     },
     de: {
       description:
@@ -432,7 +448,11 @@
       privacyRightsTitle: 'Ihre Wahlmöglichkeiten',
       privacyRightsBody: 'Sie können Website- oder App-Daten in den Browser- oder Systemeinstellungen löschen, gespeicherte Stücke in der App entfernen, einen Sync-Ordner trennen oder die Anwendung deinstallieren. Fragen zu diesem Hinweis: Issue im GitHub-Repository öffnen oder den Autor über die Projektseite kontaktieren.',
       privacyChangesTitle: 'Änderungen',
-      privacyChangesBody: 'Wenn sich dieser Hinweis wesentlich ändert, aktualisieren wir diese Seite und das Datum oben.'
+      privacyChangesBody: 'Wenn sich dieser Hinweis wesentlich ändert, aktualisieren wir diese Seite und das Datum oben.',
+      privacyDescription: 'Datenschutzhinweis für PianoSmith — wie App und Website mit Ihren Daten umgehen.',
+      privacyOgDescription: 'Transkription und Bibliothek bleiben auf Ihrem Gerät. Keine Konten, Werbung oder Analyse-Tracker.',
+      privacyDate: '12. Dez. 2026',
+      privacyLangLabel: 'Sprache'
     },
     zh: {
       description: 'PianoSmith 将音频、MIDI 或音乐链接转为带下落音符与双手按键的钢琴教程。',
@@ -505,7 +525,11 @@
       privacyRightsTitle: '您的选择',
       privacyRightsBody: '您可在浏览器或系统设置中清除站点或应用数据，在应用中删除已保存曲目，取消同步文件夹关联，或卸载应用。关于本声明的问题，请在 GitHub 仓库开 issue，或通过该项目页面联系作者。',
       privacyChangesTitle: '变更',
-      privacyChangesBody: '若本声明有实质性变更，我们将更新本页及上方日期。'
+      privacyChangesBody: '若本声明有实质性变更，我们将更新本页及上方日期。',
+      privacyDescription: 'PianoSmith 隐私声明 — 应用与网站如何处理您的数据。',
+      privacyOgDescription: '转写与资料库留在您的设备上。无账号、广告或分析跟踪。',
+      privacyDate: '2026年12月12日',
+      privacyLangLabel: '语言'
     },
     ja: {
       description: 'PianoSmith は音声・MIDI・音楽リンクを、落ちる音符と鍵盤上の両手付きピアノチュートリアルに変換します。',
@@ -579,9 +603,16 @@
       privacyRightsTitle: 'お客様の選択',
       privacyRightsBody: 'ブラウザや OS の設定でサイト／アプリデータを削除したり、アプリ内で保存曲を消したり、同期フォルダのリンクを外したり、アプリをアンインストールできます。本お知らせに関する質問は、GitHub リポジトリで issue を開くか、そのプロジェクトページから作者へご連絡ください。',
       privacyChangesTitle: '変更',
-      privacyChangesBody: '本お知らせに実質的な変更がある場合は、このページと上記の日付を更新します。'
+      privacyChangesBody: '本お知らせに実質的な変更がある場合は、このページと上記の日付を更新します。',
+      privacyDescription: 'PianoSmith のプライバシーに関するお知らせ — アプリとサイトがデータをどう扱うか。',
+      privacyOgDescription: '書き起こしとライブラリは端末内に留まります。アカウント・広告・分析トラッカーはありません。',
+      privacyDate: '2026年12月12日',
+      privacyLangLabel: '言語'
     },
   }
+
+  const LOCALE_STORAGE_KEY = 'ps_home_lang'
+  const LOCALES = ['en', 'it', 'fr', 'es', 'de', 'zh', 'ja']
 
   function matchLocale(tag) {
     // Browsers use it-IT; some runtimes report it_IT — normalize before matching.
@@ -597,7 +628,27 @@
     return null
   }
 
+  function readStoredLocale() {
+    try {
+      const params = new URLSearchParams(window.location.search)
+      const fromQuery = matchLocale(params.get('lang') || '')
+      if (fromQuery) {
+        try {
+          localStorage.setItem(LOCALE_STORAGE_KEY, fromQuery)
+        } catch (_) {
+          /* ignore quota / private mode */
+        }
+        return fromQuery
+      }
+      return matchLocale(localStorage.getItem(LOCALE_STORAGE_KEY) || '')
+    } catch (_) {
+      return null
+    }
+  }
+
   function detectLocale() {
+    const forced = readStoredLocale()
+    if (forced) return forced
     const languages =
       navigator.languages && navigator.languages.length
         ? navigator.languages
@@ -607,6 +658,19 @@
       if (hit) return hit
     }
     return 'en'
+  }
+
+  function setLocale(next) {
+    const locale = matchLocale(next) || 'en'
+    try {
+      localStorage.setItem(LOCALE_STORAGE_KEY, locale)
+    } catch (_) {
+      /* ignore */
+    }
+    const url = new URL(window.location.href)
+    url.searchParams.set('lang', locale)
+    window.history.replaceState({}, '', url)
+    apply()
   }
 
   function currentTable() {
@@ -625,6 +689,33 @@
     return text
   }
 
+  function syncLangSwitcher(locale, table, en) {
+    const label = (table && (table.privacyLangLabel || (en && en.privacyLangLabel))) || 'Language'
+    document.querySelectorAll('[data-lang-switch]').forEach((root) => {
+      const group = root.querySelector('.lang-switch-list')
+      if (group) group.setAttribute('aria-label', label)
+      root.querySelectorAll('[data-lang]').forEach((btn) => {
+        const code = btn.getAttribute('data-lang')
+        const active = code === locale
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false')
+        btn.classList.toggle('is-active', active)
+      })
+    })
+  }
+
+  function bindLangSwitcher() {
+    document.querySelectorAll('[data-lang-switch]').forEach((root) => {
+      if (root.getAttribute('data-lang-bound') === '1') return
+      root.setAttribute('data-lang-bound', '1')
+      root.addEventListener('click', (event) => {
+        const btn = event.target && event.target.closest ? event.target.closest('[data-lang]') : null
+        if (!btn || !root.contains(btn)) return
+        event.preventDefault()
+        setLocale(btn.getAttribute('data-lang'))
+      })
+    })
+  }
+
   function apply() {
     const { locale, table, en } = currentTable()
     document.documentElement.lang = locale === 'zh' ? 'zh-Hans' : locale
@@ -636,18 +727,23 @@
       if (text) node.textContent = text
     })
 
+    const descKey = document.body.getAttribute('data-i18n-description') || 'description'
+    const ogKey = document.body.getAttribute('data-i18n-og-description') || 'ogDescription'
     const desc = document.querySelector('meta[name="description"]')
-    if (desc) desc.setAttribute('content', table.description || en.description)
+    if (desc) desc.setAttribute('content', table[descKey] || en[descKey] || table.description || en.description)
     const og = document.querySelector('meta[property="og:description"]')
-    if (og) og.setAttribute('content', table.ogDescription || en.ogDescription)
+    if (og) og.setAttribute('content', table[ogKey] || en[ogKey] || table.ogDescription || en.ogDescription)
 
     const titleKey = document.body.getAttribute('data-i18n-title')
     if (titleKey && (table[titleKey] || en[titleKey])) {
       document.title = `${table[titleKey] || en[titleKey]} — PianoSmith`
     }
+
+    bindLangSwitcher()
+    syncLangSwitcher(locale, table, en)
   }
 
-  window.PS_HOME_I18N = { t, apply, detectLocale }
+  window.PS_HOME_I18N = { t, apply, detectLocale, setLocale, LOCALES }
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', apply)

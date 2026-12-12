@@ -25,15 +25,32 @@
     <link rel="stylesheet" href="styles.css" />
     <script src="i18n.js" defer></script>
   </head>
-  <body class="article-page" data-i18n-title="privacyTitle">
+  <body
+    class="article-page"
+    data-i18n-title="privacyTitle"
+    data-i18n-description="privacyDescription"
+    data-i18n-og-description="privacyOgDescription"
+  >
     <header class="article-top">
       <a class="brand-link" href="./">PianoSmith</a>
       <a class="back-link" href="./" data-i18n="newsHome">← Home</a>
     </header>
 
     <main class="article">
+      <div class="lang-switch" data-lang-switch>
+        <span class="lang-switch-label" data-i18n="privacyLangLabel">Language</span>
+        <div class="lang-switch-list" role="group" aria-label="Language">
+          <button type="button" data-lang="en" aria-pressed="false">EN</button>
+          <button type="button" data-lang="it" aria-pressed="false">IT</button>
+          <button type="button" data-lang="fr" aria-pressed="false">FR</button>
+          <button type="button" data-lang="es" aria-pressed="false">ES</button>
+          <button type="button" data-lang="de" aria-pressed="false">DE</button>
+          <button type="button" data-lang="zh" aria-pressed="false">中文</button>
+          <button type="button" data-lang="ja" aria-pressed="false">日本語</button>
+        </div>
+      </div>
       <p class="article-meta">
-        <time datetime="2026-12-12">12 Dec 2026</time>
+        <time datetime="2026-12-12" data-i18n="privacyDate">12 Dec 2026</time>
       </p>
       <h1 data-i18n="privacyTitle">Privacy notice</h1>
       <p class="lede" data-i18n="privacyLede">

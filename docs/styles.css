@@ -323,6 +323,53 @@ main {
   padding: 2.5rem 0 3rem;
 }
 
+.lang-switch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem 0.85rem;
+  margin: 0 0 1.35rem;
+}
+
+.lang-switch-label {
+  font-size: 0.8rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: rgba(245, 241, 234, 0.45);
+}
+
+.lang-switch-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.lang-switch-list button {
+  appearance: none;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.8rem;
+  line-height: 1;
+  padding: 0.4rem 0.55rem;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.lang-switch-list button:hover,
+.lang-switch-list button:focus-visible {
+  color: var(--ink);
+  border-color: rgba(255, 122, 50, 0.55);
+  outline: none;
+}
+
+.lang-switch-list button.is-active {
+  color: var(--bg);
+  background: var(--orange);
+  border-color: var(--orange);
+}
+
 .article-meta {
   margin: 0 0 0.75rem;
   font-size: 0.85rem;
