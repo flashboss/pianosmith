@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { existsSync, createReadStream, statSync } from 'node:fs'
+import { existsSync, createReadStream, mkdirSync, statSync } from 'node:fs'
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
 import http from 'node:http'
 import net from 'node:net'
@@ -279,6 +279,61 @@ async function searchYouTube(query, targetSeconds) {
   return best
 }
 
+/** Directories that exist for Node inside pkg but are invalid as OS spawn cwd. */
+function isRealOsDir(dir) {
+  if (!dir || typeof dir !== 'string') return false
+  if (dir.startsWith('/snapshot')) return false
+  // macOS .pkg postinstall can leave TMPDIR pointing here; the folder is deleted after install.
+  if (dir.includes('PKInstallSandbox')) return false
+  try {
+    return existsSync(dir) && statSync(dir).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Writable temp dir. After a .pkg upgrade, process.env.TMPDIR often still points at a
+ * deleted PKInstallSandbox path — os.tmpdir() then breaks mkdtemp / yt-dlp with ENOENT
+ * (UI wrongly says "yt-dlp non è installato").
+ */
+function safeTempDir() {
+  const homeCache = path.join(os.homedir(), 'Library', 'Caches', 'PianoSmith', 'tmp')
+  const candidates = [
+    process.env.PIANOSMITH_TMP,
+    isRealOsDir(process.env.TMPDIR) ? process.env.TMPDIR : null,
+    isRealOsDir(process.env.TEMP) ? process.env.TEMP : null,
+    isRealOsDir('/tmp') ? '/tmp' : null,
+    isRealOsDir('/var/tmp') ? '/var/tmp' : null,
+    homeCache,
+  ]
+  for (const dir of candidates) {
+    if (!dir) continue
+    try {
+      if (!existsSync(dir)) {
+        // Only auto-create our own cache folder.
+        if (dir !== homeCache) continue
+        mkdirSync(dir, { recursive: true })
+      }
+    } catch {
+      continue
+    }
+    if (isRealOsDir(dir)) return dir
+  }
+  return '/tmp'
+}
+
+/** Drop vanished installer temp paths so Node and child processes use a real /tmp. */
+function sanitizeTempEnv() {
+  for (const key of ['TMPDIR', 'TEMP', 'TMP']) {
+    const value = process.env[key]
+    if (value && !isRealOsDir(value)) delete process.env[key]
+  }
+  process.env.TMPDIR = safeTempDir()
+}
+
+sanitizeTempEnv()
+
 function commandEnv() {
   const extra = [
     '/opt/homebrew/bin',
@@ -288,19 +343,12 @@ function commandEnv() {
   ].filter((dir) => existsSync(dir))
   const current = process.env.PATH || ''
   const merged = [...extra, ...current.split(path.delimiter)].filter(Boolean)
-  return { ...process.env, PATH: [...new Set(merged)].join(path.delimiter) }
-}
-
-/** Directories that exist for Node inside pkg but are invalid as OS spawn cwd. */
-function isRealOsDir(dir) {
-  if (!dir || typeof dir !== 'string') return false
-  if (dir.startsWith('/snapshot')) return false
-  if (dir.includes('PKInstallSandbox')) return false
-  try {
-    return existsSync(dir) && statSync(dir).isDirectory()
-  } catch {
-    return false
-  }
+  const env = { ...process.env, PATH: [...new Set(merged)].join(path.delimiter) }
+  const tmp = safeTempDir()
+  env.TMPDIR = tmp
+  env.TEMP = tmp
+  env.TMP = tmp
+  return env
 }
 
 /**
@@ -311,7 +359,7 @@ function spawnCwd(preferred) {
   if (isRealOsDir(preferred)) return preferred
   if (isRealOsDir(process.env.PIANOSMITH_RESOURCES)) return process.env.PIANOSMITH_RESOURCES
   if (isRealOsDir(process.cwd())) return process.cwd()
-  return os.tmpdir()
+  return safeTempDir()
 }
 
 function resolveCmd(cmd) {
@@ -395,7 +443,7 @@ function youtubeExtractorArgs() {
 }
 
 async function downloadYouTube(url, titleOverride) {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'pianosmith-'))
+  const dir = await mkdtemp(path.join(safeTempDir(), 'pianosmith-'))
   try {
     const args = [
       '--no-update',
@@ -447,6 +495,10 @@ async function downloadYouTube(url, titleOverride) {
 
 function friendly(error) {
   const text = String(error?.message || error || '')
+  // mkdtemp under a deleted installer sandbox is not a missing yt-dlp binary.
+  if (/PKInstallSandbox|mkdtemp/i.test(text)) {
+    return 'Cartella temporanea non valida dopo l’aggiornamento. Chiudi e riapri PianoSmith.'
+  }
   if (error?.code === 'ENOENT' || text.includes('ENOENT') || (/yt-dlp/i.test(text) && /not found/i.test(text))) {
     return 'yt-dlp non è installato su questo computer'
   }

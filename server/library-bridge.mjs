@@ -1,9 +1,28 @@
 /** Temporary library transfer rooms: upload bundle, peer downloads via code. */
 
-import { createReadStream, createWriteStream, existsSync } from 'node:fs'
+import { createReadStream, createWriteStream, existsSync, mkdirSync, statSync } from 'node:fs'
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+
+/** Avoid vanished PKInstallSandbox TMPDIR after .pkg upgrades. */
+function safeTempDir() {
+  const homeCache = path.join(os.homedir(), 'Library', 'Caches', 'PianoSmith', 'tmp')
+  const candidates = [process.env.TMPDIR, '/tmp', '/var/tmp', homeCache]
+  for (const dir of candidates) {
+    if (!dir || dir.includes('PKInstallSandbox') || dir.startsWith('/snapshot')) continue
+    try {
+      if (!existsSync(dir)) {
+        if (dir !== homeCache) continue
+        mkdirSync(dir, { recursive: true })
+      }
+      if (existsSync(dir) && statSync(dir).isDirectory()) return dir
+    } catch {
+      /* try next */
+    }
+  }
+  return '/tmp'
+}
 
 const ROOM_TTL_MS = 45 * 60 * 1000
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
@@ -45,7 +64,7 @@ async function ensureRoom(code) {
   if (key.length < 4) return null
   let room = rooms.get(key)
   if (!room) {
-    const dir = path.join(os.tmpdir(), `pianosmith-lib-${key}-${Date.now()}`)
+    const dir = path.join(safeTempDir(), `pianosmith-lib-${key}-${Date.now()}`)
     await mkdir(dir, { recursive: true })
     room = {
       dir,

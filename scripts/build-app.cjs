@@ -428,6 +428,11 @@ trap cleanup EXIT INT TERM
 
 cd "${dollar}{RESOURCES}"
 export PIANOSMITH_RESOURCES="${dollar}{RESOURCES}"
+# Avoid inherited PKInstallSandbox TMPDIR after .pkg upgrades.
+case "${dollar}{TMPDIR:-}" in
+  *PKInstallSandbox*|'') export TMPDIR=/tmp ;;
+esac
+export TEMP="${dollar}{TMPDIR}" TMP="${dollar}{TMPDIR}"
 "${dollar}{EXECUTABLE}" >>"${dollar}{LOG_FILE}" 2>&1 &
 PID=${dollar}!
 
@@ -782,6 +787,12 @@ ${focusJxa}
         // Real filesystem path for child spawns (yt-dlp). Static assets still come
         // from the pkg snapshot via entry.js when PIANOSMITH_ROOT is unset.
         env["PIANOSMITH_RESOURCES"] = resourcesPath
+        // .pkg postinstall can leave TMPDIR under a deleted PKInstallSandbox.
+        if let tmp = env["TMPDIR"], tmp.contains("PKInstallSandbox") || !FileManager.default.fileExists(atPath: tmp) {
+            env["TMPDIR"] = "/tmp"
+        }
+        if env["TEMP"] != nil { env["TEMP"] = env["TMPDIR"] ?? "/tmp" }
+        if env["TMP"] != nil { env["TMP"] = env["TMPDIR"] ?? "/tmp" }
         if env["PORT"] == nil || env["PORT"]?.isEmpty == true {
             env["PORT"] = "\\(preferredPort)"
         }
@@ -1247,16 +1258,18 @@ sleep 0.3
 
 # If PianoSmith was running before the upgrade, reopen the new binary for the
 # console user so they land on the freshly installed build immediately.
-# cd out of the installer sandbox first — a PWD under PKInstallSandbox.* makes
-# child spawns (yt-dlp) fail with ENOENT after the sandbox is deleted.
+# cd out of the installer sandbox first — a PWD/TMPDIR under PKInstallSandbox.*
+# makes child spawns (yt-dlp) and mkdtemp fail with ENOENT after the sandbox is deleted.
 cd /tmp 2>/dev/null || cd / 2>/dev/null || true
+unset TMPDIR TEMP TMP
+export TMPDIR=/tmp
 if [ "$was_running" -eq 1 ] && [ -d "$APP_PATH" ] && [ -n "$CONSOLE_USER" ] && [ "$CONSOLE_USER" != "root" ]; then
   if [ -n "$CONSOLE_UID" ]; then
-    launchctl asuser "$CONSOLE_UID" /usr/bin/open -n -a "$APP_PATH" >/dev/null 2>&1 \\
-      || sudo -u "$CONSOLE_USER" /usr/bin/open -n -a "$APP_PATH" >/dev/null 2>&1 \\
+    launchctl asuser "$CONSOLE_UID" env TMPDIR=/tmp TEMP=/tmp TMP=/tmp /usr/bin/open -n -a "$APP_PATH" >/dev/null 2>&1 \\
+      || sudo -u "$CONSOLE_USER" env TMPDIR=/tmp TEMP=/tmp TMP=/tmp /usr/bin/open -n -a "$APP_PATH" >/dev/null 2>&1 \\
       || true
   else
-    sudo -u "$CONSOLE_USER" /usr/bin/open -n -a "$APP_PATH" >/dev/null 2>&1 || true
+    sudo -u "$CONSOLE_USER" env TMPDIR=/tmp TEMP=/tmp TMP=/tmp /usr/bin/open -n -a "$APP_PATH" >/dev/null 2>&1 || true
   fi
 fi
 
