@@ -223,6 +223,7 @@ let libraryItemMenuTarget: LibraryItemMenuTarget | null = null
 const libraryBridge = new LibraryBridge()
 let librarySyncBusy = false
 let libraryBridgePulling = false
+let libraryBridgePullPercent: number | null = null
 const exitModal = el<HTMLDivElement>('exit-modal')
 const exitCard = el<HTMLDivElement>('exit-card')
 const exitCancelBtn = el<HTMLButtonElement>('exit-cancel')
@@ -1007,7 +1008,10 @@ function renderSyncBridgeStatus(kind: string = libraryBridge.listening ? 'listen
     return
   }
   if (kind === 'package') {
-    librarySyncBridgeStatus.textContent = t('syncBridgeReceiving')
+    librarySyncBridgeStatus.textContent =
+      libraryBridgePullPercent != null
+        ? t('syncBridgeReceivingProgress', { percent: libraryBridgePullPercent })
+        : t('syncBridgeReceiving')
     return
   }
   if (kind === 'error') {
@@ -1065,11 +1069,16 @@ function renderSyncStatus(status: SyncStatus = getSyncStatus()) {
 async function pullLibraryBridge(code: string) {
   if (libraryBridgePulling) return
   libraryBridgePulling = true
+  libraryBridgePullPercent = null
   renderSyncStatus()
   renderSyncBridgeStatus('package')
   toast(t('syncBridgeReceiving'), 120_000)
   try {
-    const result = await libraryBridge.pullLibrary(code)
+    const result = await libraryBridge.pullLibrary(code, (progress) => {
+      libraryBridgePullPercent = progress.percent
+      renderSyncBridgeStatus('package')
+      toast(t('syncBridgeReceivingProgress', { percent: progress.percent }), 120_000)
+    })
     await refreshLibraryButton()
     if (!libraryModal.hidden) await renderLibraryBrowser()
     toast(
@@ -1084,6 +1093,7 @@ async function pullLibraryBridge(code: string) {
     renderSyncBridgeStatus('error')
   } finally {
     libraryBridgePulling = false
+    libraryBridgePullPercent = null
     renderSyncStatus()
   }
 }

@@ -4,6 +4,7 @@ import {
   buildLibraryBundle,
   importLibraryBundle,
   type LibraryBundle,
+  type LibraryImportProgress,
 } from './library-sync'
 
 const LISTEN_ROOM_KEY = 'pianosmith.libraryBridge.room'
@@ -269,7 +270,10 @@ export class LibraryBridge {
     return { songs: manifest.songs.length }
   }
 
-  async pullLibrary(room = this.room): Promise<{ pulled: number }> {
+  async pullLibrary(
+    room = this.room,
+    onProgress?: (progress: LibraryImportProgress) => void,
+  ): Promise<{ pulled: number }> {
     const code = cleanCode(room)
     if (code.length < 4) throw new Error(t('syncBridgeCodeInvalid'))
     this.room = code
@@ -297,6 +301,7 @@ export class LibraryBridge {
         if (!response.ok) return null
         return response.text()
       },
+      { onProgress },
     )
     const status = await this.fetchStatus(code)
     this.markPulled(status ?? { bytes: 0, songs: manifest.songs.length })

@@ -1099,12 +1099,28 @@ export async function buildLibraryBundle(): Promise<{
   }
 }
 
+export type LibraryImportProgress = {
+  done: number
+  total: number
+  percent: number
+}
+
 export async function importLibraryBundle(
   manifest: LibraryBundle,
   readFileBytes: (name: string) => Promise<ArrayBuffer | null>,
   readNotes: (name: string) => Promise<string | null>,
-  options: { deleted?: Record<string, number>; pruneAbsent?: boolean } = {},
+  options: {
+    deleted?: Record<string, number>
+    pruneAbsent?: boolean
+    onProgress?: (progress: LibraryImportProgress) => void
+  } = {},
 ): Promise<{ pulled: number; removed?: number }> {
+  const report = (done: number, total: number) => {
+    const safeTotal = Math.max(0, total)
+    const percent = safeTotal === 0 ? 100 : Math.min(100, Math.round((done / safeTotal) * 100))
+    options.onProgress?.({ done, total: safeTotal, percent })
+  }
+
   const sharedDeleted = mergeDeletedMaps(
     options.deleted,
     (manifest as SyncManifest).deleted,
@@ -1113,7 +1129,8 @@ export async function importLibraryBundle(
   await applySharedDeletions(sharedDeleted)
 
   const localFolders = await listAllFolders()
-  const localSongs = await listAllLibrarySongs()
+  // Metas only — loading every audio blob here OOMs Samsung Tizen during bridge receive.
+  const localMetas = await listAllLibrarySongMetas()
   const foldersById = new Map<string, LibraryFolder>()
   for (const folder of [...(manifest.folders || []), ...localFolders]) {
     const prev = foldersById.get(folder.id)
@@ -1127,29 +1144,47 @@ export async function importLibraryBundle(
 
   for (const folder of coalescedFolders) await upsertFolder(folder)
 
-  for (const song of localSongs) {
+  for (const song of localMetas) {
     const next = resolveFolderId(song.folderId || ROOT_FOLDER_ID, folderRemap)
     if (next !== (song.folderId || ROOT_FOLDER_ID)) {
-      song.folderId = next
-      await putLibrarySong(song)
+      await updateLibrarySongFolder(song.id, next)
     }
   }
   await applyFolderRemap(folderRemap, [])
 
   let pulled = 0
   const keepKeys = new Set<string>()
-  const localByKey = new Map((await listAllLibrarySongs()).map((song) => [songKey(song), song]))
-  for (const entry of manifest.songs || []) {
+  const localByKey = new Map(localMetas.map((song) => [songKey(song), song]))
+  const entries = manifest.songs || []
+  for (const entry of entries) keepKeys.add(songKey(entry))
+  const todo = entries.filter((entry) => {
     const key = songKey(entry)
-    keepKeys.add(key)
-    if (isTombstoned(key, entry.updatedAt || 0)) continue
+    if (isTombstoned(key, entry.updatedAt || 0)) return false
     const local = localByKey.get(key)
-    if (local && local.updatedAt >= entry.updatedAt) continue
+    if (local && local.updatedAt >= entry.updatedAt) return false
     const mediaName = entry.media?.split('/').pop() || entry.media
     const notesName = entry.notes?.split('/').pop() || entry.notes
-    if (!mediaName || !notesName) continue
+    return Boolean(mediaName && notesName)
+  })
+  report(0, todo.length)
+
+  let completed = 0
+  for (const entry of todo) {
+    const key = songKey(entry)
+    const local = localByKey.get(key)
+    const mediaName = entry.media?.split('/').pop() || entry.media
+    const notesName = entry.notes?.split('/').pop() || entry.notes
+    if (!mediaName || !notesName) {
+      completed += 1
+      report(completed, todo.length)
+      continue
+    }
     const data = await readFileBytes(mediaName)
-    if (!data) continue
+    if (!data) {
+      completed += 1
+      report(completed, todo.length)
+      continue
+    }
     const payload = parseNotesPayload(await readNotes(notesName))
     const imported: LibrarySong = {
       id: local?.id || entry.id,
@@ -1170,6 +1205,8 @@ export async function importLibraryBundle(
     await putLibrarySong(imported)
     clearDeletedSong(imported)
     pulled += 1
+    completed += 1
+    report(completed, todo.length)
   }
 
   let removed = 0
