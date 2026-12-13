@@ -258,23 +258,6 @@ h1 {
   color: rgba(255, 255, 255, 0.78);
 }
 
-.gate-legal {
-  margin: 14px 0 0;
-  text-align: center;
-  font-size: 0.85rem;
-}
-
-.gate-legal a {
-  color: rgba(255, 255, 255, 0.55);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-
-.gate-legal a:hover,
-.gate-legal a:focus-visible {
-  color: rgba(255, 255, 255, 0.9);
-}
-
 .drop {
   display: grid;
   gap: 4px;

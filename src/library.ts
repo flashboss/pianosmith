@@ -111,57 +111,101 @@ function txDone(tx: IDBTransaction): Promise<void> {
 
 function ensureSongIndexes(store: IDBObjectStore): void {
   if (!store.indexNames.contains('updatedAt')) store.createIndex('updatedAt', 'updatedAt')
-  if (!store.indexNames.contains('source')) store.createIndex('source', 'source', { unique: true })
+  // Non-unique: a unique index aborts upgradeneeded on Tizen/Chromium when duplicates
+  // (or multiple empty sources) already exist in the store.
+  if (!store.indexNames.contains('source')) store.createIndex('source', 'source')
   if (!store.indexNames.contains('folderId')) store.createIndex('folderId', 'folderId')
 }
 
-/** One-time v4 split: move heavy fields out of song rows during the upgrade transaction. */
-function migrateSongsToPayloads(tx: IDBTransaction): void {
-  if (!tx.objectStoreNames.contains(SONGS) || !tx.objectStoreNames.contains(PAYLOADS)) return
-  const songs = tx.objectStore(SONGS)
-  const payloads = tx.objectStore(PAYLOADS)
-  const request = songs.openCursor()
-  request.onsuccess = () => {
-    const cursor = request.result
-    if (!cursor) return
-    const row = cursor.value as LibrarySong & { data?: ArrayBuffer; notes?: RawNote[] }
-    const folderId = typeof row.folderId === 'string' ? row.folderId : ROOT_FOLDER_ID
-    if (row.data instanceof ArrayBuffer) {
-      const payload: SongPayload = {
-        id: row.id,
-        data: row.data,
-        notes: Array.isArray(row.notes) ? row.notes : [],
-      }
-      if (row.levels) payload.levels = row.levels
-      if (row.sheets) payload.sheets = row.sheets
-      payloads.put(payload)
-      cursor.update({
-        id: row.id,
-        title: row.title,
-        kind: row.kind,
-        source: row.source,
-        mime: row.mime,
-        bytes: row.bytes,
-        duration: row.duration,
-        folderId,
-        createdAt: row.createdAt,
-        updatedAt: row.updatedAt,
-      } satisfies LibrarySongMeta)
-    } else if (row.folderId !== folderId) {
-      cursor.update({ ...row, folderId })
+function ensureFolderIndexes(store: IDBObjectStore): void {
+  if (!store.indexNames.contains('parentId')) store.createIndex('parentId', 'parentId')
+  if (!store.indexNames.contains('updatedAt')) store.createIndex('updatedAt', 'updatedAt')
+}
+
+function isUpgradeAbortError(error: unknown): boolean {
+  const message = String(
+    error && typeof error === 'object' && 'message' in error
+      ? (error as { message?: unknown }).message
+      : error || '',
+  )
+  return /upgradeneeded|version.?change transaction was aborted/i.test(message)
+}
+
+function deleteLibraryDb(): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.deleteDatabase(DB_NAME)
+    request.onsuccess = () => resolve()
+    request.onerror = () => reject(request.error || new Error(t('idbUnavailable')))
+    request.onblocked = () => resolve()
+  })
+}
+
+/**
+ * Move legacy embedded song blobs into songPayloads in normal readwrite txs.
+ * Must NOT run inside onupgradeneeded — large puts there abort on Tizen Smart TV.
+ */
+async function migrateLegacySongsToPayloads(db: IDBDatabase): Promise<void> {
+  if (!db.objectStoreNames.contains(SONGS) || !db.objectStoreNames.contains(PAYLOADS)) return
+
+  const ids: string[] = await (async () => {
+    const tx = db.transaction(SONGS, 'readonly')
+    const rows = (await requestToPromise(tx.objectStore(SONGS).getAll())) as Array<
+      LibrarySongMeta & { data?: ArrayBuffer; notes?: RawNote[]; levels?: DifficultyLevels; sheets?: DifficultySheets }
+    >
+    await txDone(tx)
+    return rows.filter((row) => row.data instanceof ArrayBuffer).map((row) => row.id)
+  })()
+
+  for (const id of ids) {
+    const tx = db.transaction([SONGS, PAYLOADS], 'readwrite')
+    const songs = tx.objectStore(SONGS)
+    const payloads = tx.objectStore(PAYLOADS)
+    const row = (await requestToPromise(songs.get(id))) as
+      | (LibrarySongMeta & {
+          data?: ArrayBuffer
+          notes?: RawNote[]
+          levels?: DifficultyLevels
+          sheets?: DifficultySheets
+        })
+      | undefined
+    if (!row || !(row.data instanceof ArrayBuffer)) {
+      await txDone(tx)
+      continue
     }
-    cursor.continue()
+    const folderId = typeof row.folderId === 'string' ? row.folderId : ROOT_FOLDER_ID
+    const payload: SongPayload = {
+      id: row.id,
+      data: row.data,
+      notes: Array.isArray(row.notes) ? row.notes : [],
+    }
+    if (row.levels) payload.levels = row.levels
+    if (row.sheets) payload.sheets = row.sheets
+    payloads.put(payload)
+    songs.put({
+      id: row.id,
+      title: row.title,
+      kind: row.kind,
+      source: row.source,
+      mime: row.mime,
+      bytes: row.bytes,
+      duration: row.duration,
+      folderId,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+    } satisfies LibrarySongMeta)
+    await txDone(tx)
   }
 }
 
-function openDb(): Promise<IDBDatabase> {
+function openDbOnce(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(DB_NAME, DB_VERSION)
-    request.onupgradeneeded = (event) => {
+    request.onupgradeneeded = () => {
       const db = request.result
       const tx = request.transaction
       if (!tx) return
 
+      // Schema only — never migrate audio/notes here (Tizen aborts large upgrade txs).
       if (!db.objectStoreNames.contains(SONGS)) {
         const store = db.createObjectStore(SONGS, { keyPath: 'id' })
         ensureSongIndexes(store)
@@ -175,35 +219,79 @@ function openDb(): Promise<IDBDatabase> {
 
       if (!db.objectStoreNames.contains(FOLDERS)) {
         const folders = db.createObjectStore(FOLDERS, { keyPath: 'id' })
-        folders.createIndex('parentId', 'parentId')
-        folders.createIndex('updatedAt', 'updatedAt')
+        ensureFolderIndexes(folders)
+      } else {
+        ensureFolderIndexes(tx.objectStore(FOLDERS))
       }
 
       if (!db.objectStoreNames.contains(SYNC)) {
         db.createObjectStore(SYNC)
       }
 
-      if (event.oldVersion < 4) migrateSongsToPayloads(tx)
+      tx.onabort = () => {
+        /* surfaced via request.onerror */
+      }
     }
     request.onsuccess = () => resolve(request.result)
     request.onerror = () => reject(request.error || new Error(t('idbUnavailable')))
+    request.onblocked = () => {
+      /* another connection must close; onversionchange handlers close ours */
+    }
   })
 }
 
+async function openDb(): Promise<IDBDatabase> {
+  try {
+    return await openDbOnce()
+  } catch (error) {
+    // Broken mid-upgrade DBs on Tizen stay unopenable until wiped; empty DB can then receive sync.
+    if (!isUpgradeAbortError(error)) throw error
+    try {
+      await deleteLibraryDb()
+    } catch {
+      /* still retry open below */
+    }
+    return openDbOnce()
+  }
+}
+
 let dbPromise: Promise<IDBDatabase> | null = null
+let migratingLegacy: Promise<void> | null = null
+
+function attachDb(db: IDBDatabase): IDBDatabase {
+  db.onclose = () => {
+    dbPromise = null
+    migratingLegacy = null
+  }
+  db.onversionchange = () => {
+    db.close()
+    dbPromise = null
+    migratingLegacy = null
+  }
+  return db
+}
+
+async function ensureMigrated(db: IDBDatabase): Promise<IDBDatabase> {
+  if (!migratingLegacy) {
+    migratingLegacy = migrateLegacySongsToPayloads(db).catch((error) => {
+      migratingLegacy = null
+      throw error
+    })
+  }
+  await migratingLegacy
+  return db
+}
 
 function getDb(): Promise<IDBDatabase> {
   if (!dbPromise) {
-    dbPromise = openDb().then((db) => {
-      db.onclose = () => {
+    dbPromise = openDb()
+      .then((db) => attachDb(db))
+      .then((db) => ensureMigrated(db))
+      .catch((error) => {
         dbPromise = null
-      }
-      db.onversionchange = () => {
-        db.close()
-        dbPromise = null
-      }
-      return db
-    })
+        migratingLegacy = null
+        throw error
+      })
   }
   return dbPromise
 }
