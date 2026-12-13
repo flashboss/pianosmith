@@ -1092,10 +1092,20 @@ export class Visualizer {
     this.keyCacheKey = key
   }
 
+  /** Idle black keys that sit on an active white must be redrawn after the white overlay. */
+  private blackOverlapsActiveWhite(midi: number, active: Map<number, NoteEvent>): boolean {
+    const left = midi - 1
+    const right = midi + 1
+    return (
+      (left >= this.keyLo && active.has(left) && !isBlack(left)) ||
+      (right <= this.keyHi && active.has(right) && !isBlack(right))
+    )
+  }
+
   /**
    * Paint white then black keys.
    * - active=null, pressedOnly=false → all unpressed (for cache / zoom base)
-   * - active set, pressedOnly=true → only keys in active (overlays)
+   * - active set, pressedOnly=true → active keys, plus idle blacks covered by active whites
    */
   private paintKeyboardKeys(
     ctx: CanvasRenderingContext2D,
@@ -1141,7 +1151,9 @@ export class Visualizer {
 
     for (let midi = this.keyLo; midi <= this.keyHi; midi++) {
       if (!isBlack(midi)) continue
-      if (pressedOnly && active && !active.has(midi)) continue
+      if (pressedOnly && active && !active.has(midi) && !this.blackOverlapsActiveWhite(midi, active)) {
+        continue
+      }
       if (!pressedOnly && active?.has(midi)) continue
       const width = layout.whiteW * BLACK_KEY_RATIO
       let x = layout.centerX(midi) - width / 2
