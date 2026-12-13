@@ -616,6 +616,10 @@ function syncPracticeUi() {
     practiceWaitStatusEl.textContent = ''
   }
   if (midiBridgeMode === 'tv' && midiBridge.code) {
+    if (midiBridgeStatusKey === 'midiBridgePeerOn' || midiBridgeStatusKey === 'midiBridgePeerOff') {
+      midiBridgeStatusEl.textContent = t(midiBridgeStatusKey)
+      return
+    }
     midiBridgeStatusEl.textContent = t('midiBridgeReady', { code: midiBridge.code })
     return
   }
@@ -2251,6 +2255,13 @@ midiBridgeHostBtn.addEventListener('click', () => {
         (status) => {
           if (status === 'error') midiBridgeStatusKey = 'midiBridgeError'
           else if (status === 'ready') midiBridgeStatusKey = 'midiBridgeReady'
+          else if (status === 'peer') {
+            midiBridgeStatusKey = 'midiBridgePeerOn'
+            toast(t('midiBridgePeerOn'))
+          } else if (status === 'peer-gone') {
+            midiBridgeStatusKey = 'midiBridgePeerOff'
+            toast(t('midiBridgePeerOff'))
+          }
           syncPracticeUi()
         },
       )
@@ -3039,6 +3050,8 @@ function activateTvFocus() {
     if (details instanceof HTMLDetailsElement) details.open = !details.open
     return
   }
+  // Never synthesize click() on range inputs — Tizen OK would stick on the scrubber.
+  if (el instanceof HTMLInputElement && el.type === 'range') return
   if (el.tagName === 'BUTTON' || el.tagName === 'A' || el.tagName === 'INPUT' || el.tagName === 'SELECT') {
     el.click()
   }
@@ -3153,6 +3166,12 @@ window.addEventListener('keydown', (event) => {
 
   if (key === 'Enter' || code === 13) {
     const active = document.activeElement
+    // Range/scrub: OK must toggle playback — clicking a slider does nothing useful on TV.
+    if (active instanceof HTMLInputElement && active.type === 'range') {
+      event.preventDefault()
+      void ensurePlayer().toggle()
+      return
+    }
     if (active instanceof HTMLElement && tvFocusables().includes(active) && active !== document.body) {
       event.preventDefault()
       activateTvFocus()

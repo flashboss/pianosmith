@@ -2,6 +2,7 @@ import { serverBase } from './api'
 
 export type BridgeRole = 'tv' | 'phone'
 export type BridgeMidiHandler = (midi: number, on: boolean, velocity: number) => void
+export type BridgeStatus = 'listen' | 'ready' | 'error' | 'peer' | 'peer-gone'
 
 function wsOrHttpBase(): string {
   return serverBase().replace(/\/$/, '')
@@ -28,14 +29,16 @@ export class MidiBridge {
   private source: EventSource | null = null
   private room = ''
   private onMidi: BridgeMidiHandler | null = null
-  private onStatus: ((text: string) => void) | null = null
+  private onStatus: ((text: BridgeStatus) => void) | null = null
   private keepAliveTimer = 0
   private reconnectTimer = 0
   private wantListen = false
   private lastPingAt = 0
+  private keepAliveRole: 'display' | 'keyboard' | null = null
+  private keyboardOnline: boolean | null = null
   listening = false
 
-  setHandlers(onMidi: BridgeMidiHandler | null, onStatus: ((text: string) => void) | null = null) {
+  setHandlers(onMidi: BridgeMidiHandler | null, onStatus: ((text: BridgeStatus) => void) | null = null) {
     this.onMidi = onMidi
     this.onStatus = onStatus
   }
@@ -55,8 +58,9 @@ export class MidiBridge {
 
   /** Phone: attach to an existing TV room (send-only, no SSE). */
   joinRoom(room: string) {
-    this.stop()
+    this.stop(false)
     this.room = room.trim().toUpperCase()
+    this.keepAliveRole = 'keyboard'
     this.startKeepAlive()
   }
 
@@ -66,8 +70,16 @@ export class MidiBridge {
     this.room = room.trim().toUpperCase()
     if (this.room.length < 4) return
     this.wantListen = true
+    this.keepAliveRole = 'display'
+    this.keyboardOnline = null
     this.openStream()
     this.startKeepAlive()
+  }
+
+  private notePublisher(online: boolean) {
+    if (this.keyboardOnline === online) return
+    this.keyboardOnline = online
+    this.onStatus?.(online ? 'peer' : 'peer-gone')
   }
 
   private openStream() {
@@ -77,15 +89,37 @@ export class MidiBridge {
     this.source = source
     this.listening = true
     this.onStatus?.('listen')
-    source.addEventListener('hello', () => this.onStatus?.('ready'))
-    source.addEventListener('ping', () => {
+    source.addEventListener('hello', (event) => {
+      this.onStatus?.('ready')
+      try {
+        const data = JSON.parse((event as MessageEvent).data) as { keyboard?: boolean }
+        if (typeof data.keyboard === 'boolean') this.notePublisher(data.keyboard)
+      } catch {
+        /* ignore */
+      }
+    })
+    source.addEventListener('ping', (event) => {
       this.lastPingAt = Date.now()
-      if (this.listening) this.onStatus?.('ready')
+      try {
+        const data = JSON.parse((event as MessageEvent).data) as { keyboard?: boolean }
+        if (typeof data.keyboard === 'boolean') this.notePublisher(data.keyboard)
+      } catch {
+        /* ignore */
+      }
+    })
+    source.addEventListener('publisher', (event) => {
+      try {
+        const data = JSON.parse((event as MessageEvent).data) as { online?: boolean }
+        this.notePublisher(Boolean(data.online))
+      } catch {
+        /* ignore */
+      }
     })
     source.addEventListener('midi', (event) => {
       try {
         const data = JSON.parse((event as MessageEvent).data) as { t?: string; n?: number; v?: number }
         if (typeof data.n !== 'number') return
+        this.notePublisher(true)
         this.onMidi?.(data.n, data.t !== 'off', data.v ?? 100)
       } catch {
         /* ignore */
@@ -108,13 +142,15 @@ export class MidiBridge {
 
   private startKeepAlive() {
     this.stopKeepAlive()
-    if (!this.room) return
-    const beat = () => {
-      if (!this.room) return
+    if (!this.room || !this.keepAliveRole) return
+    const beat = (leave = false) => {
+      if (!this.room || !this.keepAliveRole) return
+      const body: { role: string; leave?: boolean } = { role: this.keepAliveRole }
+      if (leave) body.leave = true
       void fetch(keepAliveUrl(this.room), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: '{}',
+        body: JSON.stringify(body),
         keepalive: true,
       }).catch(() => undefined)
       // Host: if SSE went quiet, force a reconnect even when EventSource is sticky-broken.
@@ -123,10 +159,18 @@ export class MidiBridge {
       }
     }
     beat()
-    this.keepAliveTimer = window.setInterval(beat, 12_000)
+    this.keepAliveTimer = window.setInterval(() => beat(false), 12_000)
   }
 
-  private stopKeepAlive() {
+  private stopKeepAlive(leave = false) {
+    if (leave && this.room && this.keepAliveRole === 'keyboard') {
+      void fetch(keepAliveUrl(this.room), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ role: 'keyboard', leave: true }),
+        keepalive: true,
+      }).catch(() => undefined)
+    }
     if (this.keepAliveTimer) {
       window.clearInterval(this.keepAliveTimer)
       this.keepAliveTimer = 0
@@ -172,10 +216,12 @@ export class MidiBridge {
     }
   }
 
-  stop() {
+  stop(sendLeave = true) {
+    this.stopKeepAlive(sendLeave)
     this.stopStream(true)
-    this.stopKeepAlive()
     this.lastPingAt = 0
+    this.keepAliveRole = null
+    this.keyboardOnline = null
     this.room = ''
   }
 }

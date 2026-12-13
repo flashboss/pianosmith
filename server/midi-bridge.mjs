@@ -2,9 +2,20 @@
 
 const ROOM_TTL_MS = 45 * 60 * 1000
 const HEARTBEAT_MS = 10_000
+const KEYBOARD_TTL_MS = 28_000
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 
-/** @type {Map<string, { tv: Set<import('node:http').ServerResponse>, events: object[], updated: number }>} */
+/**
+ * @typedef {{
+ *   tv: Set<import('node:http').ServerResponse>,
+ *   events: object[],
+ *   updated: number,
+ *   keyboardAt: number,
+ *   keyboardOnline: boolean,
+ * }} MidiRoom
+ */
+
+/** @type {Map<string, MidiRoom>} */
 const rooms = new Map()
 
 function cleanCode(raw) {
@@ -15,10 +26,20 @@ function cleanCode(raw) {
     .slice(0, 6)
 }
 
+function createRoom() {
+  return {
+    tv: new Set(),
+    events: [],
+    updated: Date.now(),
+    keyboardAt: 0,
+    keyboardOnline: false,
+  }
+}
+
 export function newRoomCode() {
   let code = ''
   for (let i = 0; i < 4; i++) code += CODE_ALPHABET[(Math.random() * CODE_ALPHABET.length) | 0]
-  if (!rooms.has(code)) rooms.set(code, { tv: new Set(), events: [], updated: Date.now() })
+  if (!rooms.has(code)) rooms.set(code, createRoom())
   return code
 }
 
@@ -27,7 +48,7 @@ function roomOf(code) {
   if (key.length < 4) return null
   let room = rooms.get(key)
   if (!room) {
-    room = { tv: new Set(), events: [], updated: Date.now() }
+    room = createRoom()
     rooms.set(key, room)
   }
   room.updated = Date.now()
@@ -37,6 +58,7 @@ function roomOf(code) {
 function pruneRooms() {
   const now = Date.now()
   for (const [key, room] of rooms) {
+    expireKeyboard(room)
     // Keep rooms with live SSE listeners even if notes are idle.
     if (room.tv.size > 0) continue
     if (now - room.updated > ROOM_TTL_MS) rooms.delete(key)
@@ -56,6 +78,27 @@ function broadcast(room, event, data) {
       room.tv.delete(res)
     }
   }
+}
+
+function setKeyboardOnline(room, online) {
+  if (room.keyboardOnline === online) {
+    if (online) room.keyboardAt = Date.now()
+    return
+  }
+  room.keyboardOnline = online
+  room.keyboardAt = online ? Date.now() : 0
+  broadcast(room, 'publisher', { online })
+}
+
+function touchKeyboard(room) {
+  setKeyboardOnline(room, true)
+  room.keyboardAt = Date.now()
+}
+
+function expireKeyboard(room) {
+  if (!room.keyboardOnline) return
+  if (Date.now() - room.keyboardAt <= KEYBOARD_TTL_MS) return
+  setKeyboardOnline(room, false)
 }
 
 /**
@@ -84,6 +127,7 @@ export async function handleMidiBridge(req, res, url, sendJson, readBody) {
     return true
   }
   const { key, room } = hit
+  expireKeyboard(room)
 
   if (req.method === 'GET' && action === 'stream') {
     res.writeHead(200, {
@@ -95,7 +139,7 @@ export async function handleMidiBridge(req, res, url, sendJson, readBody) {
     // Disable socket timeout so the display can stay listening for hours.
     req.socket?.setTimeout?.(0)
     res.write(': ok\n\n')
-    sseWrite(res, 'hello', { room: key, role: 'tv' })
+    sseWrite(res, 'hello', { room: key, role: 'tv', keyboard: room.keyboardOnline })
     room.tv.add(res)
     room.updated = Date.now()
 
@@ -105,10 +149,15 @@ export async function handleMidiBridge(req, res, url, sendJson, readBody) {
         return
       }
       try {
+        expireKeyboard(room)
         room.updated = Date.now()
         // Comment + named event: proxies keep the connection; clients can watch liveness.
         res.write(': ping\n\n')
-        sseWrite(res, 'ping', { at: Date.now(), listeners: room.tv.size })
+        sseWrite(res, 'ping', {
+          at: Date.now(),
+          listeners: room.tv.size,
+          keyboard: room.keyboardOnline,
+        })
       } catch {
         clearInterval(heartbeat)
         room.tv.delete(res)
@@ -128,6 +177,7 @@ export async function handleMidiBridge(req, res, url, sendJson, readBody) {
   if (req.method === 'POST' && !action) {
     // Touch room so TTL stays alive while the keyboard is sending.
     room.updated = Date.now()
+    touchKeyboard(room)
     if (room.tv.size === 0) {
       sendJson(res, 503, {
         ok: false,
@@ -160,14 +210,36 @@ export async function handleMidiBridge(req, res, url, sendJson, readBody) {
   }
 
   if (req.method === 'GET' && !action) {
-    sendJson(res, 200, { room: key, listeners: room.tv.size, updated: room.updated })
+    sendJson(res, 200, {
+      room: key,
+      listeners: room.tv.size,
+      updated: room.updated,
+      keyboard: room.keyboardOnline,
+    })
     return true
   }
 
   // Lightweight keepalive used by display/keyboard clients while a bridge session is open.
   if (req.method === 'POST' && action === 'keepalive') {
     room.updated = Date.now()
-    sendJson(res, 200, { ok: true, room: key, listeners: room.tv.size })
+    let body = {}
+    try {
+      const raw = await readBody(req)
+      body = JSON.parse(raw.toString('utf8') || '{}')
+    } catch {
+      body = {}
+    }
+    const role = body.role === 'keyboard' ? 'keyboard' : body.role === 'display' ? 'display' : ''
+    if (role === 'keyboard') {
+      if (body.leave) setKeyboardOnline(room, false)
+      else touchKeyboard(room)
+    }
+    sendJson(res, 200, {
+      ok: true,
+      room: key,
+      listeners: room.tv.size,
+      keyboard: room.keyboardOnline,
+    })
     return true
   }
 
