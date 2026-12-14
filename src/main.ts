@@ -2700,7 +2700,10 @@ function setTvKeepAwakeMotion(awake: boolean) {
 function setTvScreenAwake(awake: boolean) {
   const win = tizenRoot()
   win.__pianosmithKeepAwake = awake
-  win.__pianosmithScreenOff?.()
+  // Only re-assert keep-awake while we want the panel on. Calling the Tizen
+  // helper on release races setScreenSaver(ON) / power.release and can leave
+  // screensaver permanently disabled after Pause / Nuovo.
+  if (awake) win.__pianosmithScreenOff?.()
 
   try {
     const appcommon = win.webapis?.appcommon
