@@ -19,26 +19,41 @@ const webapis =
   '<script type="text/javascript" src="$WEBAPIS/webapis/webapis.js"></script>\n' +
   `<script type="text/javascript">
 (function () {
-  function screenOff() {
+  // While playing: screensaver OFF + SCREEN_NORMAL hold.
+  // While idle: screensaver ON + release hold (otherwise Auto Protection never starts).
+  function setSaver(wantOff) {
     try {
       var ac = window.webapis && webapis.appcommon;
-      if (ac && ac.setScreenSaver) {
-        var st = ac.AppCommonScreenSaverState;
-        ac.setScreenSaver(st ? st.SCREEN_SAVER_OFF : 0, function () {}, function () {});
-      }
+      if (!ac || !ac.setScreenSaver) return;
+      var st = ac.AppCommonScreenSaverState;
+      var off = st ? st.SCREEN_SAVER_OFF : 0;
+      var on = st ? st.SCREEN_SAVER_ON : 1;
+      ac.setScreenSaver(wantOff ? off : on, function () {}, function () {});
     } catch (e) {}
+  }
+  function setPower(hold) {
     try {
-      if (window.tizen && tizen.power) {
+      if (!window.tizen || !tizen.power) return;
+      if (hold) {
         if (tizen.power.request) tizen.power.request('SCREEN', 'SCREEN_NORMAL');
         if (tizen.power.setScreenState) tizen.power.setScreenState('SCREEN_NORMAL');
+      } else if (tizen.power.release) {
+        tizen.power.release('SCREEN');
       }
     } catch (e) {}
   }
-  window.__pianosmithScreenOff = screenOff;
+  window.__pianosmithScreenOff = function () { setSaver(true); setPower(true); };
+  window.__pianosmithScreenOn = function () { setSaver(false); setPower(false); };
   window.__pianosmithKeepAwake = false;
   setInterval(function () {
-    if (window.__pianosmithKeepAwake) screenOff();
-  }, 1500);
+    if (window.__pianosmithKeepAwake) {
+      setSaver(true);
+      setPower(true);
+    } else {
+      setSaver(false);
+      setPower(false);
+    }
+  }, 2000);
 })();
 </script>\n`
 

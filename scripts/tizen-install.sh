@@ -10,14 +10,14 @@ SERIAL="${TV_IP}:26101"
 TIZEN_STUDIO="${TIZEN_STUDIO:-$HOME/tizen-studio}"
 export PATH="$TIZEN_STUDIO/tools/ide/bin:$TIZEN_STUDIO/tools:$PATH"
 
+# Always rebuild so TV installs never reuse a stale .wgt.
+npm run build
 cd tizen-app
-WGT=$(ls -1 PianoSmith.wgt 2>/dev/null || ls -1 *.wgt 2>/dev/null | head -n 1 || true)
+tizen package -t wgt -- .
+WGT=$(ls -1 PianoSmith.wgt 2>/dev/null || ls -1 *.wgt 2>/dev/null | head -n 1)
 if [ -z "$WGT" ]; then
-  cd ..
-  npm run build
-  cd tizen-app
-  tizen package -t wgt -- .
-  WGT=$(ls -1 *.wgt | head -n 1)
+  echo "No .wgt after package" >&2
+  exit 1
 fi
 
 connect_tv() {

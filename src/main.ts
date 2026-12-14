@@ -2510,17 +2510,16 @@ type TizenPower = {
 }
 
 /**
- * Keep the panel awake while playing, or while the MIDI bridge is active on
- * either side: host (TV SSE) or device (phone + keyboard). Android lock-screen
- * otherwise suspends the tab after ~15 minutes and drops the bridge.
+ * Keep the panel awake while playing, or while the MIDI bridge is active.
+ * Play/bridge: screensaver OFF + power hold + silent video (TV Auto Protection
+ * ignores setScreenSaver(OFF) alone after ~10 minutes with no remote input).
+ * Idle/pause: screensaver ON + power.release + destroy the video element, or
+ * Auto Protection never starts.
  */
 let tvScreenSaverTimer = 0
 let tvScreenSaverPlaying = false
 let tvKeepAwakeLastMs = 0
 let tvKeepAwakeVideo: HTMLVideoElement | null = null
-let tvKeepAwakeCanvas: HTMLCanvasElement | null = null
-let tvKeepAwakeCtx: CanvasRenderingContext2D | null = null
-let tvKeepAwakeRaf = 0
 let screenWakeLock: WakeLockSentinel | null = null
 
 function shouldKeepScreenAwake(): boolean {
@@ -2548,6 +2547,7 @@ async function setBrowserScreenWakeLock(awake: boolean) {
     }
     return
   }
+  if (isSmartTvUi()) return
   const nav = navigator as Navigator & {
     wakeLock?: { request: (type: 'screen') => Promise<WakeLockSentinel> }
   }
@@ -2570,7 +2570,7 @@ async function setBrowserScreenWakeLock(awake: boolean) {
       }
     })
   } catch {
-    /* denied / unsupported — silent video fallback still runs */
+    /* denied / unsupported — silent video fallback still runs on phone */
   }
 }
 
@@ -2579,6 +2579,7 @@ type TizenWindow = Window & {
   tizen?: { power?: TizenPower }
   __pianosmithKeepAwake?: boolean
   __pianosmithScreenOff?: () => void
+  __pianosmithScreenOn?: () => void
 }
 
 function tizenRoot(): TizenWindow {
@@ -2593,19 +2594,63 @@ function tizenRoot(): TizenWindow {
   return local
 }
 
+function applySamsungScreenSaver(allowScreensaver: boolean) {
+  const win = tizenRoot()
+  try {
+    if (allowScreensaver) win.__pianosmithScreenOn?.()
+    else win.__pianosmithScreenOff?.()
+  } catch {
+    /* ignore */
+  }
+  try {
+    const appcommon = win.webapis?.appcommon
+    if (!appcommon?.setScreenSaver) return
+    const states = appcommon.AppCommonScreenSaverState
+    const off = states?.SCREEN_SAVER_OFF ?? 0
+    const on = states?.SCREEN_SAVER_ON ?? 1
+    appcommon.setScreenSaver(
+      allowScreensaver ? on : off,
+      () => undefined,
+      () => undefined,
+    )
+  } catch {
+    /* ignore */
+  }
+}
+
+function holdTizenScreenPower(hold: boolean) {
+  try {
+    const power = tizenRoot().tizen?.power
+    if (!power) return
+    if (hold) {
+      power.request?.('SCREEN', 'SCREEN_NORMAL')
+      power.setScreenState?.('SCREEN_NORMAL')
+    } else {
+      power.release?.('SCREEN')
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
 /**
- * Invisible muted MP4 — prevents Android lock screen (and helps Tizen) while the
- * MIDI phone/keyboard side must stay awake. Pixels stay off-screen.
+ * Invisible muted MP4. Needed on Tizen during play (setScreenSaver OFF alone is
+ * not enough). Must be destroyed on idle — a leftover media element blocks
+ * Auto Protection after Pause / Nuovo.
  */
 function setTvKeepAwakeMedia(awake: boolean) {
   if (!awake) {
     if (tvKeepAwakeVideo) {
+      const video = tvKeepAwakeVideo
+      tvKeepAwakeVideo = null
       try {
-        tvKeepAwakeVideo.pause()
+        video.pause()
+        video.removeAttribute('src')
+        video.load()
+        video.remove()
       } catch {
         /* ignore */
       }
-      tvKeepAwakeVideo.style.display = 'none'
     }
     return
   }
@@ -2643,106 +2688,18 @@ function setTvKeepAwakeMedia(awake: boolean) {
   if (play && typeof play.catch === 'function') void play.catch(() => undefined)
 }
 
-/**
- * S90D OLED still-image saver: shift the real UI 1px and draw a nearly-invisible
- * edge pulse. Never cover the app with a full-screen purple/white layer.
- */
-function setTvKeepAwakeMotion(awake: boolean) {
-  if (!isSmartTvUi()) return
-  const stage = document.getElementById('app') || document.body
-  if (!awake) {
-    if (tvKeepAwakeRaf) {
-      cancelAnimationFrame(tvKeepAwakeRaf)
-      tvKeepAwakeRaf = 0
-    }
-    if (tvKeepAwakeCanvas) tvKeepAwakeCanvas.style.display = 'none'
-    stage.style.transform = ''
-    return
-  }
-  if (!tvKeepAwakeCanvas) {
-    const canvas = document.createElement('canvas')
-    canvas.id = 'tv-awake-canvas'
-    Object.assign(canvas.style, {
-      position: 'fixed',
-      inset: '0',
-      width: '100%',
-      height: '100%',
-      zIndex: '2',
-      pointerEvents: 'none',
-      opacity: '0.04',
-    })
-    document.body.appendChild(canvas)
-    tvKeepAwakeCanvas = canvas
-    tvKeepAwakeCtx = canvas.getContext('2d', { alpha: true })
-  }
-  tvKeepAwakeCanvas.style.display = 'block'
-
-  const paint = (now: number) => {
-    if (!tizenRoot().__pianosmithKeepAwake || !tvKeepAwakeCanvas || !tvKeepAwakeCtx) {
-      tvKeepAwakeRaf = 0
-      return
-    }
-    const w = (tvKeepAwakeCanvas.width = Math.max(2, window.innerWidth | 0))
-    const h = (tvKeepAwakeCanvas.height = Math.max(2, window.innerHeight | 0))
-    const ctx = tvKeepAwakeCtx
-    ctx.clearRect(0, 0, w, h)
-    const t = now * 0.001
-    // Thin moving edge bar only — keeps pixels changing without burying the UI.
-    const x = ((t * 0.2) % 1.15) * w - 0.05 * w
-    ctx.fillStyle = `rgba(255,255,255,${0.55 + 0.45 * Math.sin(t * 2)})`
-    ctx.fillRect(x, 0, Math.max(6, w * 0.03), h)
-    stage.style.transform = `translate(${Math.sin(t * 2.4) > 0 ? 1 : 0}px, ${Math.cos(t * 1.9) > 0 ? 1 : 0}px)`
-    tvKeepAwakeRaf = requestAnimationFrame(paint)
-  }
-  if (!tvKeepAwakeRaf) tvKeepAwakeRaf = requestAnimationFrame(paint)
-}
-
 function setTvScreenAwake(awake: boolean) {
   const win = tizenRoot()
   win.__pianosmithKeepAwake = awake
-  // Only re-assert keep-awake while we want the panel on. Calling the Tizen
-  // helper on release races setScreenSaver(ON) / power.release and can leave
-  // screensaver permanently disabled after Pause / Nuovo.
-  if (awake) win.__pianosmithScreenOff?.()
-
-  try {
-    const appcommon = win.webapis?.appcommon
-    if (appcommon?.setScreenSaver) {
-      const states = appcommon.AppCommonScreenSaverState
-      const off = states?.SCREEN_SAVER_OFF ?? 0
-      const on = states?.SCREEN_SAVER_ON ?? 1
-      appcommon.setScreenSaver(
-        awake ? off : on,
-        () => undefined,
-        () => undefined,
-      )
-    }
-  } catch {
-    /* ignore */
-  }
-
-  try {
-    const power = win.tizen?.power
-    if (power) {
-      if (awake) {
-        power.request?.('SCREEN', 'SCREEN_NORMAL')
-        power.setScreenState?.('SCREEN_NORMAL')
-      } else {
-        power.release?.('SCREEN')
-      }
-    }
-  } catch {
-    /* ignore */
-  }
-
+  applySamsungScreenSaver(!awake)
+  holdTizenScreenPower(awake)
   setTvKeepAwakeMedia(awake)
-  setTvKeepAwakeMotion(awake)
-  void setBrowserScreenWakeLock(awake)
+  if (!isSmartTvUi()) void setBrowserScreenWakeLock(awake)
 }
 
 function syncTvScreenSaver() {
   const keepAwake = shouldKeepScreenAwake()
-  if (keepAwake === tvScreenSaverPlaying && (keepAwake ? tvScreenSaverTimer !== 0 : tvScreenSaverTimer === 0)) {
+  if (keepAwake === tvScreenSaverPlaying && tvScreenSaverTimer !== 0) {
     return
   }
   tvScreenSaverPlaying = keepAwake
@@ -2751,35 +2708,38 @@ function syncTvScreenSaver() {
     window.clearInterval(tvScreenSaverTimer)
     tvScreenSaverTimer = 0
   }
-  if (keepAwake) {
-    // Re-assert AppCommon / wake lock periodically; canvas/video keep running independently.
-    tvScreenSaverTimer = window.setInterval(() => {
-      const win = tizenRoot()
-      win.__pianosmithKeepAwake = true
-      win.__pianosmithScreenOff?.()
-      if (tvKeepAwakeVideo?.paused) void setTvKeepAwakeMedia(true)
-      if (!screenWakeLock) void setBrowserScreenWakeLock(true)
-    }, 2000)
-  }
+  // Re-assert both directions so play stays awake and idle can sleep.
+  tvScreenSaverTimer = window.setInterval(() => {
+    const want = shouldKeepScreenAwake()
+    if (want !== tvScreenSaverPlaying) {
+      tvScreenSaverPlaying = want
+      setTvScreenAwake(want)
+      return
+    }
+    const win = tizenRoot()
+    win.__pianosmithKeepAwake = want
+    applySamsungScreenSaver(!want)
+    holdTizenScreenPower(want)
+    if (want) {
+      if (tvKeepAwakeVideo?.paused) setTvKeepAwakeMedia(true)
+      if (!isSmartTvUi() && !screenWakeLock) void setBrowserScreenWakeLock(true)
+    } else {
+      setTvKeepAwakeMedia(false)
+      holdTizenScreenPower(false)
+    }
+  }, 2000)
 }
 
 /** Called from the render loop so keep-awake does not depend only on player events. */
 function tickTvKeepAwake(now = performance.now()) {
-  if (!shouldKeepScreenAwake()) {
-    if (tvScreenSaverPlaying) syncTvScreenSaver()
+  const want = shouldKeepScreenAwake()
+  if (want !== tvScreenSaverPlaying) {
+    syncTvScreenSaver()
     return
   }
   if (now - tvKeepAwakeLastMs < 2000) return
   tvKeepAwakeLastMs = now
-  if (!tvScreenSaverPlaying) syncTvScreenSaver()
-  else {
-    const win = tizenRoot()
-    win.__pianosmithKeepAwake = true
-    win.__pianosmithScreenOff?.()
-    if (tvKeepAwakeVideo?.paused) void setTvKeepAwakeMedia(true)
-    if (!tvKeepAwakeRaf) setTvKeepAwakeMotion(true)
-    if (!screenWakeLock) void setBrowserScreenWakeLock(true)
-  }
+  if (!tvScreenSaverTimer) syncTvScreenSaver()
 }
 
 function isSmartTvUi() {
@@ -3547,10 +3507,12 @@ function loop(now: number) {
   requestAnimationFrame(loop)
 }
 requestAnimationFrame(loop)
+syncTvScreenSaver()
 
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible') return
   if (shouldKeepScreenAwake()) setTvScreenAwake(true)
+  else setTvScreenAwake(false)
   if (!isSmartTvUi()) return
   // Tizen often suspends SSE; resume listen + refresh the song list when coming back.
   if (!libraryBridge.listening) resumeLibraryBridgeListen()
@@ -3563,7 +3525,7 @@ document.addEventListener('visibilitychange', () => {
 document.addEventListener(
   'pointerdown',
   () => {
-    if (!shouldKeepScreenAwake()) return
+    if (isSmartTvUi() || !shouldKeepScreenAwake()) return
     setTvKeepAwakeMedia(true)
     void setBrowserScreenWakeLock(true)
   },
