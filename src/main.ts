@@ -321,6 +321,10 @@ const SEEK_STEPS = [1, 2, 5, 10]
 function speedLabel(rate: number) {
   return `${t('speed')}: ${rate}×`
 }
+function loadSavedRate() {
+  const saved = Number(localStorage.getItem('pianosmith.rate'))
+  return RATES.includes(saved) ? saved : 1
+}
 function loadSeekStep() {
   const saved = Number(localStorage.getItem('pianosmith.seekStep'))
   return SEEK_STEPS.includes(saved) ? saved : 2
@@ -594,6 +598,7 @@ function ensurePlayer() {
     player.setLoop(localStorage.getItem('pianosmith.loop') === '1')
     player.setSoundSource(soundSource)
     player.setPracticeWait(practiceWait)
+    player.rate = loadSavedRate()
   }
   return player
 }
@@ -774,7 +779,7 @@ function syncUi() {
   clock.textContent = `${fmt(time)} / ${fmt(duration)}`
   if (!scrubbing && duration > 0) scrub.value = String(Math.round((time / duration) * 1000))
   playBtn.textContent = player?.playing ? t('pause') : t('play')
-  const rate = player?.rate ?? 1
+  const rate = player?.rate ?? loadSavedRate()
   speedBtn.textContent = speedLabel(RATES.includes(rate) ? rate : 1)
   if (recording) topbar.classList.add('hidden')
   else if (!player?.playing) topbar.classList.remove('hidden')
@@ -829,7 +834,7 @@ async function startSong(
   const mode: SoundSource = original ? soundSource : 'piano'
   transport.setSoundSource(mode)
   transport.clearLoopRange()
-  await transport.setRate(1)
+  await transport.setRate(loadSavedRate())
   if (!alive()) return
   applyPreparedLevel(activePreparedLevel() ?? fullPack, { deferSheet: true })
   gate.hidden = true
@@ -2158,9 +2163,10 @@ settingsModal.addEventListener('click', (event) => {
 })
 
 speedBtn.addEventListener('click', () => {
-  const current = player?.rate ?? 1
+  const current = player?.rate ?? loadSavedRate()
   const index = RATES.indexOf(current)
   const next = RATES[(index + 1) % RATES.length] ?? 1
+  localStorage.setItem('pianosmith.rate', String(next))
   void ensurePlayer().setRate(next)
   syncUi()
 })
