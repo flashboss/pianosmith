@@ -1,21 +1,23 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# Capacitor 6 + R8 full mode (AGP 8+).
+# Keep annotations and reflective plugin/bridge members so release builds still start.
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+-keepattributes *Annotation*, Signature, InnerClasses, EnclosingMethod, JavascriptInterface
+-keepattributes SourceFile, LineNumberTable
+-renamesourcefileattribute SourceFile
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# Required below Capacitor 8.6: R8 full mode otherwise drops annotation types
+# and Plugin.getPermissionStates() NPEs on first launch.
+-keep @interface com.getcapacitor.** { *; }
+-keep @interface com.getcapacitor.annotation.** { *; }
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+-keep class com.getcapacitor.** { *; }
+-keep class com.pianosmith.app.** { *; }
+
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
+
+-keep public class * extends org.apache.cordova.* {
+    public <methods>;
+    public <fields>;
+}

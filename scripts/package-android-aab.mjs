@@ -337,10 +337,17 @@ function main() {
   mkdirSync(dirname(outApk), { recursive: true })
   copyFileSync(aab, outAab)
   copyFileSync(apk, outApk)
+  const mappingSrc = join(androidDir, 'app', 'build', 'outputs', 'mapping', 'release', 'mapping.txt')
+  const outMapping = join(dirname(outAab), `PianoSmith-${version}-mapping.txt`)
+  if (existsSync(mappingSrc)) {
+    copyFileSync(mappingSrc, outMapping)
+  }
   console.log(`\n✅ Capacitor AAB → ${outAab}`)
   console.log(`✅ Capacitor APK → ${outApk}`)
+  if (existsSync(outMapping)) console.log(`✅ R8 mapping → ${outMapping}`)
   console.log('  applicationId: it.vige.pianosmith')
   console.log('  APK: install/sideload on a phone. AAB: upload to Play Console.')
+  console.log('  If Play asks for a deobfuscation file, upload the mapping.txt next to the AAB.')
   console.log('  Embeds local web UI (dist/), not the marketing site.')
 }
 
