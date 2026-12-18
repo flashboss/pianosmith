@@ -339,7 +339,7 @@ function main() {
   copyFileSync(apk, outApk)
   console.log(`\n✅ Capacitor AAB → ${outAab}`)
   console.log(`✅ Capacitor APK → ${outApk}`)
-  console.log('  applicationId: com.pianosmith.app')
+  console.log('  applicationId: it.vige.pianosmith')
   console.log('  APK: install/sideload on a phone. AAB: upload to Play Console.')
   console.log('  Embeds local web UI (dist/), not the marketing site.')
 }

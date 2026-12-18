@@ -10,7 +10,7 @@ android {
     namespace "com.pianosmith.app"
     compileSdk rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "com.pianosmith.app"
+        applicationId "it.vige.pianosmith"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 10030

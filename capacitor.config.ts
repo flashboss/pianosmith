@@ -1,7 +1,7 @@
 import type { CapacitorConfig } from '@capacitor/cli'
 
 const config: CapacitorConfig = {
-  appId: 'com.pianosmith.app',
+  appId: 'it.vige.pianosmith',
   appName: 'PianoSmith',
   webDir: 'dist',
   android: {
