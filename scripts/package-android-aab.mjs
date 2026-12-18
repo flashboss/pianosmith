@@ -288,7 +288,7 @@ function main() {
         '     then (Homebrew SDK root is usually /opt/homebrew/share/android-commandlinetools):\n' +
         '       export ANDROID_HOME="/opt/homebrew/share/android-commandlinetools"\n' +
         '       sdkmanager --sdk_root="$ANDROID_HOME" \\\n' +
-        '         "platform-tools" "platforms;android-34" "build-tools;34.0.0"\n' +
+        '         "platform-tools" "platforms;android-36" "build-tools;36.0.0"\n' +
         '       yes | sdkmanager --sdk_root="$ANDROID_HOME" --licenses\n',
     )
     process.exit(1)
