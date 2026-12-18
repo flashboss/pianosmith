@@ -32,6 +32,12 @@
       newsIntro: 'Product updates as they ship — tap an item for the full story.',
       newsHome: '← Home',
       newsBack: '← News',
+      newsYtTitle: 'New YouTube channel added',
+      newsYtLede:
+        'Follow PianoSmith on YouTube for demos, tips, and stories from people learning at the keys.',
+      newsYtBody:
+        'We opened a home for the community on YouTube. Subscribe to see how PianoSmith turns songs into falling-notes lessons, catch setup walkthroughs for web, TV, and phone, and share what you are practicing. Hit like, leave a comment with the piece you are working on, and invite friends who want to learn by watching the keys light up — every view and reply helps the channel grow with the people who use the app.',
+      newsYtCta: 'Open the YouTube channel',
       newsMidiTitle: 'MIDI keyboard & wait-for-keys practice',
       newsMidiLede:
         'Playback can pause on each chord until you play those keys — on one device, or with the display on a TV and the keyboard on another.',
@@ -140,6 +146,12 @@
       newsIntro: 'Aggiornamenti del prodotto man mano che arrivano — tocca una voce per il dettaglio.',
       newsHome: '← Home',
       newsBack: '← News',
+      newsYtTitle: 'Aggiunto il nuovo canale YouTube',
+      newsYtLede:
+        'Segui PianoSmith su YouTube per demo, consigli e storie di chi impara sui tasti.',
+      newsYtBody:
+        'Abbiamo aperto una casa per la community su YouTube. Iscriviti per vedere come PianoSmith trasforma i brani in lezioni a note cadenti, per guide su web, TV e telefono, e per raccontare cosa stai esercitando. Metti mi piace, lascia un commento con il pezzo che stai studiando e invita amici che vogliono imparare guardando i tasti illuminarsi: ogni visualizzazione e risposta fa crescere il canale insieme a chi usa l’app.',
+      newsYtCta: 'Apri il canale YouTube',
       newsMidiTitle: 'Tastiera MIDI e modalità aspetta i tasti',
       newsMidiLede:
         'Lo scorrimento può fermarsi su ogni accordo finché non suoni quei tasti — sullo stesso dispositivo, o con lo schermo sulla TV e la tastiera su un altro.',
@@ -248,6 +260,12 @@
       newsIntro: 'Mises à jour du produit au fil du temps — touchez un élément pour le détail.',
       newsHome: '← Accueil',
       newsBack: '← Actualités',
+      newsYtTitle: 'Nouveau canal YouTube',
+      newsYtLede:
+        'Suivez PianoSmith sur YouTube pour des démos, des conseils et des histoires de ceux qui apprennent au clavier.',
+      newsYtBody:
+        'Nous avons ouvert un espace pour la communauté sur YouTube. Abonnez-vous pour voir comment PianoSmith transforme les morceaux en leçons à notes tombantes, pour des tutoriels web, TV et téléphone, et pour partager ce que vous pratiquez. Likez, commentez le morceau que vous travaillez et invitez vos amis qui veulent apprendre en regardant les touches s’allumer — chaque vue et réponse fait grandir le canal avec ceux qui utilisent l’app.',
+      newsYtCta: 'Ouvrir le canal YouTube',
       newsMidiTitle: 'Clavier MIDI et mode attendre les touches',
       newsMidiLede:
         'La lecture peut s’arrêter sur chaque accord jusqu’à ce que vous jouiez ces touches — sur un seul appareil, ou avec l’écran sur une TV et le clavier sur un autre.',
@@ -327,6 +345,12 @@
       newsIntro: 'Actualizaciones del producto a medida que llegan — toca un elemento para el detalle.',
       newsHome: '← Inicio',
       newsBack: '← Novedades',
+      newsYtTitle: 'Nuevo canal de YouTube',
+      newsYtLede:
+        'Sigue PianoSmith en YouTube para demos, consejos e historias de quien aprende en el teclado.',
+      newsYtBody:
+        'Abrimos un hogar para la comunidad en YouTube. Suscríbete para ver cómo PianoSmith convierte canciones en lecciones de notas que caen, guías para web, TV y teléfono, y para contar qué estás practicando. Dale me gusta, comenta la pieza que estás estudiando e invita a amigos que quieran aprender mirando cómo se iluminan las teclas: cada visita y respuesta hace crecer el canal con quienes usan la app.',
+      newsYtCta: 'Abrir el canal de YouTube',
       newsMidiTitle: 'Teclado MIDI y modo esperar teclas',
       newsMidiLede:
         'La reproducción puede pausarse en cada acorde hasta que toques esas teclas — en un solo dispositivo, o con la pantalla en la TV y el teclado en otro.',
@@ -406,6 +430,12 @@
       newsIntro: 'Produkt-Updates nach und nach — tippe auf einen Eintrag für die Details.',
       newsHome: '← Start',
       newsBack: '← Neuigkeiten',
+      newsYtTitle: 'Neuer YouTube-Kanal',
+      newsYtLede:
+        'Folge PianoSmith auf YouTube für Demos, Tipps und Geschichten von Menschen, die am Klavier lernen.',
+      newsYtBody:
+        'Wir haben der Community ein Zuhause auf YouTube gegeben. Abonniere den Kanal, um zu sehen, wie PianoSmith Songs in fallende Noten verwandelt, Setup-Guides für Web, TV und Handy zu bekommen und zu teilen, woran du übst. Like, kommentiere das Stück, an dem du arbeitest, und lade Freunde ein, die lernen wollen, indem sie die leuchtenden Tasten sehen — jeder Aufruf und jede Antwort lässt den Kanal mit den Nutzerinnen und Nutzern der App wachsen.',
+      newsYtCta: 'YouTube-Kanal öffnen',
       newsMidiTitle: 'MIDI-Tastatur und Warten-auf-Tasten',
       newsMidiLede:
         'Die Wiedergabe kann bei jedem Akkord pausieren, bis du diese Tasten spielst — auf einem Gerät, oder mit dem Display auf dem TV und der Tastatur auf einem anderen.',
@@ -484,6 +514,11 @@
       newsIntro: '产品更新会陆续发布——点开条目查看详情。',
       newsHome: '← 首页',
       newsBack: '← 动态',
+      newsYtTitle: '新增 YouTube 频道',
+      newsYtLede: '在 YouTube 关注 PianoSmith，获取演示、技巧和琴键学习者的故事。',
+      newsYtBody:
+        '我们为社区在 YouTube 开了一个家。订阅频道，看看 PianoSmith 如何把歌曲变成下落音符课程，获取网页、电视和手机的设置指南，并分享你正在练习的内容。点赞、评论你正在练的曲子，邀请想看着琴键亮起学习的朋友——每一次观看和回复，都让频道与使用应用的人一起成长。',
+      newsYtCta: '打开 YouTube 频道',
       newsMidiTitle: 'MIDI 键盘与等待按键练习',
       newsMidiLede:
         '播放可在每个和弦处暂停，直到你按下对应键——可在同一设备上，也可把画面放在电视、键盘接在另一设备上。',
@@ -561,6 +596,12 @@
       newsIntro: '製品の更新を随時掲載 — 項目を開くと詳細が見られます。',
       newsHome: '← ホーム',
       newsBack: '← ニュース',
+      newsYtTitle: 'YouTube チャンネルを開設しました',
+      newsYtLede:
+        'デモやヒント、鍵盤で学ぶ人のストーリーを PianoSmith の YouTube で。',
+      newsYtBody:
+        'コミュニティの居場所を YouTube に開きました。購読して、PianoSmith が曲を落ちる音符のレッスンに変える様子や、Web・TV・スマホのセットアップ、いま練習している曲の共有を楽しんでください。いいね、取り組んでいる曲へのコメント、鍵盤が光る様子を見て学びたい友人への招待を。視聴と返信のひとつひとつが、アプリを使う人たちと一緒にチャンネルを育てます。',
+      newsYtCta: 'YouTube チャンネルを開く',
       newsMidiTitle: 'MIDI キーボードとキー待ち練習',
       newsMidiLede:
         '各和音で再生を止め、正しいキーを弾くまで待てます — 同じ端末でも、画面を TV・キーボードを別端末でも。',

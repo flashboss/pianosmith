@@ -98,6 +98,8 @@ function isIosClient(): boolean {
 }
 
 function isSmartTvClient(): boolean {
+  if (typeof (window as Window & { tizen?: unknown }).tizen !== 'undefined') return true
+  if (document.documentElement.classList.contains('is-tv')) return true
   const ua = String(navigator.userAgent || '').toLowerCase()
   return /tizen|webos|web0s|smart-tv|smarttv|viera|bravia|hbbtv|vidaa|netcast|samsungbrowser.*\btv\b|\btv\b.*samsungbrowser/.test(
     ua,
@@ -331,6 +333,11 @@ async function runUpdateCheck(force = false): Promise<void> {
 
 /** Check GitHub for a newer release and show Update buttons when needed. */
 export async function initUpdateCheck(): Promise<void> {
+  // Tizen / smart TV: updates are sideloaded via sdb / store tooling — no in-app check.
+  if (isSmartTvClient()) {
+    hideUpdateUi()
+    return
+  }
   clearLegacyDismiss()
   await runUpdateCheck(false)
   // Returning from the download tab must not dismiss the banner. Only a newer
