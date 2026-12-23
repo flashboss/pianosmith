@@ -1242,6 +1242,49 @@ export class Visualizer {
       if (note) this.paintKeyOn(ctx, x, y, keyW, totalH * 0.75, note)
       ctx.restore()
     }
+
+    this.paintCOctaveLabels(ctx, layout, top, whiteH, active, pressedOnly)
+  }
+
+  /** Scientific C labels (C1, C2, …) on the white C keys, below the black keys. */
+  private paintCOctaveLabels(
+    ctx: CanvasRenderingContext2D,
+    layout: Layout,
+    top: number,
+    whiteH: number,
+    active: Map<number, NoteEvent> | null,
+    pressedOnly: boolean,
+  ) {
+    if (whiteH < 28 || layout.whiteW < 9) return
+    const fontPx = Math.max(7, Math.min(11, layout.whiteW * 0.34))
+    ctx.save()
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'bottom'
+    for (let midi = this.keyLo; midi <= this.keyHi; midi++) {
+      if (midi % 12 !== 0) continue
+      if (pressedOnly && active && !active.has(midi)) continue
+      const index = whiteIndex(midi)
+      const x = (index - this.camLo) * layout.whiteW
+      const nextX = (index + 1 - this.camLo) * layout.whiteW
+      if (nextX < 0 || x > this.w) continue
+      const left = Math.max(0, x)
+      const right = Math.min(this.w, nextX)
+      const keyW = right - left
+      if (keyW < 8) continue
+      const pressed = Boolean(active?.has(midi))
+      const depress = pressed ? Math.min(5, whiteH * 0.06) : 0
+      const middleC = midi === 60
+      ctx.font = `500 ${fontPx}px system-ui, sans-serif`
+      // Sit close to the front lip of the key.
+      const labelY = top + whiteH - Math.max(1.5, whiteH * 0.018) - depress * 0.2
+      if (middleC) {
+        ctx.fillStyle = pressed ? 'rgba(62, 52, 48, 0.5)' : 'rgba(72, 72, 78, 0.46)'
+      } else {
+        ctx.fillStyle = pressed ? 'rgba(70, 62, 58, 0.42)' : 'rgba(90, 90, 96, 0.38)'
+      }
+      ctx.fillText(noteLabel(midi, true), left + keyW / 2, labelY)
+    }
+    ctx.restore()
   }
 
   private paintKeyOn(
