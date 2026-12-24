@@ -1,9 +1,17 @@
 package com.pianosmith.app;
 
 import android.content.Intent;
+import android.graphics.Color;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.View;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
 import org.json.JSONObject;
 
@@ -19,8 +27,61 @@ public class MainActivity extends BridgeActivity {
   @Override
   protected void onCreate(Bundle savedInstanceState) {
     super.onCreate(savedInstanceState);
+    configureSystemBars();
     captureShare(getIntent());
     scheduleDeliverShare();
+  }
+
+  @Override
+  public void onWindowFocusChanged(boolean hasFocus) {
+    super.onWindowFocusChanged(hasFocus);
+    if (hasFocus) hideHonorStatusBar();
+  }
+
+  /**
+   * Android 15+ draws the WebView under the status bar. Keep the piano clear of
+   * the system bars, and hide Honor's landscape status bar: MagicOS often
+   * flattens the clock and network icons there.
+   */
+  private void configureSystemBars() {
+    View content = findViewById(android.R.id.content);
+    if (content != null) {
+      content.setBackgroundColor(Color.BLACK);
+      ViewCompat.setOnApplyWindowInsetsListener(
+          content,
+          (view, insets) -> {
+            if (Build.VERSION.SDK_INT < 35) {
+              view.setPadding(0, 0, 0, 0);
+              return insets;
+            }
+            Insets bars =
+                insets.getInsets(
+                    WindowInsetsCompat.Type.systemBars()
+                        | WindowInsetsCompat.Type.displayCutout());
+            view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+            return WindowInsetsCompat.CONSUMED;
+          });
+      ViewCompat.requestApplyInsets(content);
+    }
+    hideHonorStatusBar();
+  }
+
+  private void hideHonorStatusBar() {
+    if (!isHonorFamily()) return;
+    WindowInsetsControllerCompat controller =
+        WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+    controller.setSystemBarsBehavior(
+        WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+    controller.hide(WindowInsetsCompat.Type.statusBars());
+  }
+
+  private static boolean isHonorFamily() {
+    String manufacturer = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER;
+    String brand = Build.BRAND == null ? "" : Build.BRAND;
+    return manufacturer.equalsIgnoreCase("HONOR")
+        || brand.equalsIgnoreCase("HONOR")
+        || manufacturer.equalsIgnoreCase("HUAWEI")
+        || brand.equalsIgnoreCase("HUAWEI");
   }
 
   @Override

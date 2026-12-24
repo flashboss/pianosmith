@@ -41,7 +41,11 @@ canvas#stage {
   top: 0;
   left: 0;
   right: 0;
-  padding: 12px 14px 8px;
+  padding:
+    calc(12px + env(safe-area-inset-top, 0px))
+    calc(14px + env(safe-area-inset-right, 0px))
+    8px
+    calc(14px + env(safe-area-inset-left, 0px));
   background: linear-gradient(to bottom, rgba(0, 0, 0, 0.78), rgba(0, 0, 0, 0));
   transition: opacity 0.35s ease;
 }
@@ -187,7 +191,11 @@ button[aria-pressed="true"] {
   display: grid;
   place-items: center;
   align-items: safe center;
-  padding: 12px;
+  padding:
+    calc(12px + env(safe-area-inset-top, 0px))
+    calc(12px + env(safe-area-inset-right, 0px))
+    calc(12px + env(safe-area-inset-bottom, 0px))
+    calc(12px + env(safe-area-inset-left, 0px));
   pointer-events: none;
   background: linear-gradient(to bottom, rgba(0, 0, 0, 0.28), rgba(0, 0, 0, 0.1) 45%, rgba(0, 0, 0, 0.2));
 }
@@ -1147,8 +1155,8 @@ summary { cursor: pointer; }
 
 #rec {
   position: absolute;
-  top: 16px;
-  left: 16px;
+  top: calc(16px + env(safe-area-inset-top, 0px));
+  left: calc(16px + env(safe-area-inset-left, 0px));
   z-index: 2;
   background: #e10600;
   color: white;
