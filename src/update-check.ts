@@ -85,6 +85,22 @@ function isAndroidClient(): boolean {
   return typeof platform === 'string' && /android/i.test(platform)
 }
 
+/** Capacitor injects this into the native WebView. Browser / PWA do not. */
+function isCapacitorNative(): boolean {
+  const cap = (
+    window as Window & {
+      Capacitor?: { isNativePlatform?: () => boolean; getPlatform?: () => string }
+      androidBridge?: unknown
+    }
+  )
+  if (cap.androidBridge) return true
+  const native = cap.Capacitor
+  if (!native) return false
+  if (typeof native.isNativePlatform === 'function' && native.isNativePlatform()) return true
+  const platform = native.getPlatform?.()
+  return platform === 'android' || platform === 'ios'
+}
+
 function isIosClient(): boolean {
   const ua = navigator.userAgent || ''
   if (/iPhone|iPod|iPad/i.test(ua)) return true
@@ -334,7 +350,8 @@ async function runUpdateCheck(force = false): Promise<void> {
 /** Check GitHub for a newer release and show Update buttons when needed. */
 export async function initUpdateCheck(): Promise<void> {
   // Tizen / smart TV: updates are sideloaded via sdb / store tooling — no in-app check.
-  if (isSmartTvClient()) {
+  // Capacitor Android: Play owns store updates; GitHub APK banners stay off the native shell.
+  if (isSmartTvClient() || isCapacitorNative()) {
     hideUpdateUi()
     return
   }
