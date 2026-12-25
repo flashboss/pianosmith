@@ -151,9 +151,13 @@ const resetBtn = el<HTMLButtonElement>('reset')
 const fileInput = el<HTMLInputElement>('file')
 const drop = el<HTMLLabelElement>('drop')
 const ytInput = el<HTMLInputElement>('yt')
+const ytBox = ytInput.closest('.yt') as HTMLElement
+const ytGoBtn = el<HTMLButtonElement>('yt-go')
 const ytResults = el<HTMLUListElement>('yt-results')
+const linkKind = el<HTMLParagraphElement>('link-kind')
 const panel = el<HTMLFormElement>('panel')
 const hint = el<HTMLParagraphElement>('yt-hint')
+let linkServerReachable = false
 const demoBtn = el<HTMLButtonElement>('demo')
 const serverInput = el<HTMLInputElement>('server')
 let searchTimer = 0
@@ -1525,6 +1529,11 @@ async function loadFile(file: File) {
 }
 
 async function loadLink(url: string) {
+  if (!linkServerReachable) await refreshLinkServer()
+  if (!linkServerReachable) {
+    toast(serverBase() ? t('serverUnreachable') : t('linksNeedServer'))
+    return
+  }
   const sourceName = linkSourceName(url)
   if (!detectLink(url)) {
     toast(t('pasteLink'))
@@ -1724,6 +1733,7 @@ function showLibrary() {
   gateDrag.snap()
   syncUi()
   void refreshLibraryButton()
+  void refreshLinkServer()
   queueMicrotask(ensureTvFocus)
 }
 
@@ -2121,6 +2131,7 @@ fileInput.addEventListener('change', () => {
 
 panel.addEventListener('submit', (event) => {
   event.preventDefault()
+  if (!linkServerReachable) return
   void loadLink(ytInput.value)
 })
 
@@ -3275,18 +3286,36 @@ function registerRemote() {
   }
 }
 
+function setLinkInputsVisible(visible: boolean) {
+  linkServerReachable = visible
+  ytBox.hidden = !visible
+  linkKind.hidden = !visible
+  hint.hidden = !visible
+  ytInput.disabled = !visible
+  ytGoBtn.disabled = !visible
+  if (!visible) {
+    clearVideoSearch()
+    linkKind.textContent = ''
+  }
+}
+
+let linkServerRefreshSeq = 0
+
 async function refreshLinkServer() {
+  const seq = ++linkServerRefreshSeq
   const base = serverBase()
   const status = await linkServerStatus()
-  if (status.reachable && status.ytdlp) {
+  if (seq !== linkServerRefreshSeq) return
+  setLinkInputsVisible(status.reachable)
+  if (!status.reachable) {
+    hint.textContent = base ? t('serverUnreachable') : t('linksNeedServer')
+    return
+  }
+  if (status.ytdlp) {
     hint.textContent = base ? t('linksVia', { base }) : t('linksReady')
     return
   }
-  if (status.reachable && !status.ytdlp) {
-    hint.textContent = t('linksYtdlpMissing', { base: base || 'localhost' })
-    return
-  }
-  hint.textContent = base ? t('serverUnreachable') : t('linksNeedServer')
+  hint.textContent = t('linksYtdlpMissing', { base: base || 'localhost' })
 }
 
 function clearVideoSearch() {
@@ -3336,6 +3365,10 @@ function renderVideoResults(results: SearchVideo[]) {
 }
 
 function showDetectedLink() {
+  if (!linkServerReachable) {
+    clearVideoSearch()
+    return
+  }
   const value = ytInput.value.trim()
   const name = linkSourceName(value)
   const label = document.getElementById('link-kind')
@@ -3353,6 +3386,10 @@ function showDetectedLink() {
 }
 
 async function runVideoSearch(query: string) {
+  if (!linkServerReachable) {
+    clearVideoSearch()
+    return
+  }
   const q = query.trim()
   if (q.length < 2 || detectLink(q)) {
     clearVideoSearch()
@@ -3378,6 +3415,10 @@ async function runVideoSearch(query: string) {
 }
 
 ytInput.addEventListener('input', showDetectedLink)
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && !gate.hidden) void refreshLinkServer()
+})
 
 ytResults.addEventListener('click', (event) => {
   const button = (event.target as HTMLElement | null)?.closest('button.yt-result') as HTMLButtonElement | null

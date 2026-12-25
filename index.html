@@ -51,7 +51,7 @@
             <strong data-i18n="dropTitle">Drop or select an audio or MIDI file</strong>
             <span data-i18n="dropHint">MP3, WAV, M4A, FLAC, or MIDI</span>
           </label>
-          <div class="yt">
+          <div class="yt" hidden>
             <input
               id="yt"
               type="search"
@@ -66,9 +66,9 @@
             />
             <button id="yt-go" type="submit" data-i18n="create">Create</button>
           </div>
-          <p id="link-kind" class="hint"></p>
+          <p id="link-kind" class="hint" hidden></p>
           <ul id="yt-results" class="yt-results" hidden role="listbox" data-i18n-aria-label="searchResults" aria-label="Search results"></ul>
-          <p id="yt-hint" class="hint"></p>
+          <p id="yt-hint" class="hint" hidden></p>
           <button id="demo" type="button" class="ghost wide" data-i18n="watchDemo">Watch the demo</button>
           <button id="library-open" type="button" class="ghost wide" data-i18n="savedSongs">Saved songs</button>
           <a id="app-update" class="update-btn update-btn-home wide" hidden href="#" target="_blank" rel="noopener noreferrer" data-i18n="updateAvailable">Update</a>
