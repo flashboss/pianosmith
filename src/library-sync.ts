@@ -42,6 +42,7 @@ type SyncSongEntry = {
   folderId: string
   createdAt: number
   updatedAt: number
+  sortOrder?: number
   media: string
   notes: string
 }
@@ -83,6 +84,7 @@ export type LibraryBundle = {
     folderId: string
     createdAt: number
     updatedAt: number
+    sortOrder?: number
     media: string
     notes: string
   }>
@@ -411,6 +413,10 @@ async function removeFileIfExists(dir: FileSystemDirectoryHandle, name: string):
   } catch {
     /* missing is fine */
   }
+}
+
+function songSortOrder(sortOrder: number | undefined): { sortOrder?: number } {
+  return typeof sortOrder === 'number' && Number.isFinite(sortOrder) ? { sortOrder } : {}
 }
 
 function folderGroupKey(parentId: string, name: string): string {
@@ -1080,6 +1086,7 @@ export async function buildLibraryBundle(): Promise<{
       updatedAt: song.updatedAt,
       media: mediaName,
       notes: notesName,
+      ...songSortOrder(song.sortOrder),
     })
     if (i > 0 && i % 2 === 0) await new Promise<void>((r) => window.setTimeout(r, 0))
   }
@@ -1201,6 +1208,7 @@ export async function importLibraryBundle(
       notes: payload.notes,
       ...(payload.levels ? { levels: payload.levels } : {}),
       ...(payload.sheets ? { sheets: payload.sheets } : {}),
+      ...songSortOrder(entry.sortOrder),
     }
     await putLibrarySong(imported)
     clearDeletedSong(imported)
@@ -1324,6 +1332,7 @@ export async function syncLibrary(): Promise<SyncResult> {
       notes: payload.notes,
       ...(payload.levels ? { levels: payload.levels } : {}),
       ...(payload.sheets ? { sheets: payload.sheets } : {}),
+      ...songSortOrder(entry.sortOrder),
     }
     await putLibrarySong(imported)
     clearDeletedSong(imported)
@@ -1358,7 +1367,8 @@ export async function syncLibrary(): Promise<SyncResult> {
       !remoteEntry ||
       resolveFolderId(remoteEntry.folderId || ROOT_FOLDER_ID, folderRemap) !== folderId ||
       remoteEntry.title !== song.title ||
-      remoteEntry.updatedAt !== song.updatedAt
+      remoteEntry.updatedAt !== song.updatedAt ||
+      remoteEntry.sortOrder !== song.sortOrder
     if (needsMediaWrite) await writeFile(media, mediaName, song.data)
     if (needsNotesWrite) await writeFile(media, notesName, serializeNotesPayload(song))
     if (needsMediaWrite || needsNotesWrite || needsMetaWrite) pushed += 1
@@ -1375,6 +1385,7 @@ export async function syncLibrary(): Promise<SyncResult> {
       updatedAt: song.updatedAt,
       media: `${MEDIA_DIR}/${mediaName}`,
       notes: `${MEDIA_DIR}/${notesName}`,
+      ...songSortOrder(song.sortOrder),
     })
   }
 

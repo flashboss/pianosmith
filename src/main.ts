@@ -2,8 +2,11 @@ import './style.css'
 import { initI18n, t } from './i18n'
 import { initUpdateCheck } from './update-check'
 import {
+  defaultServerOrigin,
   detectLink,
   fetchLink,
+  isCapacitorApp,
+  isCapacitorAutoServer,
   linkServerStatus,
   linkSourceName,
   searchVideos,
@@ -32,10 +35,10 @@ import {
   formatDuration,
   getLibrarySong,
   linkSourceKey,
-  listFolders,
-  listLibrarySongs,
+  listLibraryChildren,
   moveFolder,
   moveLibrarySong,
+  setLibraryItemPosition,
   removeFolder,
   removeLibrarySong,
   renameFolder,
@@ -207,6 +210,8 @@ const libraryItemMenuTitle = el<HTMLParagraphElement>('library-item-menu-title')
 const libraryItemMenuActions = el<HTMLDivElement>('library-item-menu-actions')
 const libraryItemMenuMove = el<HTMLDivElement>('library-item-menu-move')
 const libraryItemMenuDestinations = el<HTMLDivElement>('library-item-menu-destinations')
+const libraryItemMenuPosition = el<HTMLDivElement>('library-item-menu-position-panel')
+const libraryItemMenuPositions = el<HTMLDivElement>('library-item-menu-positions')
 const libraryItemRemoveBtn = el<HTMLButtonElement>('library-item-remove')
 
 type LibraryNameFormMode =
@@ -368,10 +373,13 @@ let midiBridgeMode: 'off' | 'tv' | 'device' = 'off'
 let midiBridgeStatusKey = 'midiBridgeIdle'
 
 {
-  const resolved = serverFieldValue()
+  const saved = (localStorage.getItem('pianosmith.server') || '').trim().replace(/\/$/, '')
+  const resolved =
+    isCapacitorApp() && (!saved || isCapacitorAutoServer(saved))
+      ? defaultServerOrigin()
+      : serverFieldValue()
   serverInput.value = resolved
   serverInput.placeholder = resolved
-  const saved = (localStorage.getItem('pianosmith.server') || '').trim().replace(/\/$/, '')
   if (saved !== resolved) localStorage.setItem('pianosmith.server', resolved)
 }
 
@@ -915,8 +923,35 @@ function hideLibraryItemMenu() {
   libraryItemMenu.hidden = true
   libraryItemMenuActions.hidden = false
   libraryItemMenuMove.hidden = true
+  libraryItemMenuPosition.hidden = true
   libraryItemMenuDestinations.replaceChildren()
+  libraryItemMenuPositions.replaceChildren()
   libraryItemMenuTarget = null
+}
+
+async function showLibraryItemPositionPanel() {
+  const target = libraryItemMenuTarget
+  if (!target) return
+  libraryItemMenuActions.hidden = true
+  libraryItemMenuMove.hidden = true
+  libraryItemMenuPosition.hidden = false
+  libraryItemMenuPositions.replaceChildren()
+  const children = await listLibraryChildren(currentLibraryFolder)
+  for (const [index, child] of children.entries()) {
+    const title = child.kind === 'folder' ? child.folder.name : child.song.title
+    const id = child.kind === 'folder' ? child.folder.id : child.song.id
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.dataset.libraryMenu = 'position-to'
+    button.dataset.position = String(index + 1)
+    button.textContent = t('positionSlot', { n: index + 1, title })
+    if (child.kind === target.kind && id === target.id) button.disabled = true
+    libraryItemMenuPositions.append(button)
+  }
+  queueMicrotask(() => {
+    const first = libraryItemMenuPositions.querySelector<HTMLElement>('button:not([disabled])')
+    focusTvEl(first || libraryItemMenu.querySelector<HTMLElement>('[data-library-menu="position-back"]'))
+  })
 }
 
 function showLibraryItemMovePanel() {
@@ -924,6 +959,7 @@ function showLibraryItemMovePanel() {
   if (!target) return
   libraryItemMenuActions.hidden = true
   libraryItemMenuMove.hidden = false
+  libraryItemMenuPosition.hidden = true
   libraryItemMenuDestinations.replaceChildren()
   for (const option of target.moveOptions) {
     const button = document.createElement('button')
@@ -949,7 +985,9 @@ function openLibraryItemMenu(target: LibraryItemMenuTarget) {
   libraryItemRemoveBtn.dataset.i18n = target.kind === 'folder' ? 'deleteLabel' : 'removeLabel'
   libraryItemMenuActions.hidden = false
   libraryItemMenuMove.hidden = true
+  libraryItemMenuPosition.hidden = true
   libraryItemMenuDestinations.replaceChildren()
+  libraryItemMenuPositions.replaceChildren()
   libraryItemMenu.hidden = false
   queueMicrotask(() => focusTvEl(el<HTMLButtonElement>('library-item-rename')))
 }
@@ -1299,35 +1337,35 @@ async function renderLibraryBrowser() {
   libraryEmpty.hidden = true
   libraryBrowser.replaceChildren()
   try {
-    const [folders, songs, path, moves] = await Promise.all([
-      listFolders(currentLibraryFolder),
-      listLibrarySongs(currentLibraryFolder),
+    const [children, path, moves] = await Promise.all([
+      listLibraryChildren(currentLibraryFolder),
       folderPath(currentLibraryFolder),
       folderOptions(),
     ])
     libraryMoveOptions = moves
     renderLibraryPath(path)
-    for (const folder of folders) {
-      const destinations = await folderMoveOptions(folder.id)
-      appendLibraryRow({
-        kind: 'folder',
-        id: folder.id,
-        title: folder.name,
-        meta: t('folder'),
-        folderId: folder.parentId || ROOT_FOLDER_ID,
-        moveOptions: destinations,
-      })
-    }
-    for (const song of songs) {
+    for (const child of children) {
+      if (child.kind === 'folder') {
+        const destinations = await folderMoveOptions(child.folder.id)
+        appendLibraryRow({
+          kind: 'folder',
+          id: child.folder.id,
+          title: child.folder.name,
+          meta: t('folder'),
+          folderId: child.folder.parentId || ROOT_FOLDER_ID,
+          moveOptions: destinations,
+        })
+        continue
+      }
       appendLibraryRow({
         kind: 'song',
-        id: song.id,
-        title: song.title,
-        meta: libraryLabel(song),
-        folderId: song.folderId,
+        id: child.song.id,
+        title: child.song.title,
+        meta: libraryLabel(child.song),
+        folderId: child.song.folderId,
       })
     }
-    libraryEmpty.hidden = folders.length > 0 || songs.length > 0
+    libraryEmpty.hidden = children.length > 0
   } catch (error) {
     console.error(error)
     toast(error instanceof Error ? error.message : t('playlistUnavailable'))
@@ -1801,8 +1839,9 @@ libraryItemMenu.addEventListener('click', (event) => {
     hideLibraryItemMenu()
     return
   }
-  if (action === 'move-back') {
+  if (action === 'move-back' || action === 'position-back') {
     libraryItemMenuMove.hidden = true
+    libraryItemMenuPosition.hidden = true
     libraryItemMenuActions.hidden = false
     queueMicrotask(() => focusTvEl(el<HTMLButtonElement>('library-item-rename')))
     return
@@ -1818,6 +1857,25 @@ libraryItemMenu.addEventListener('click', (event) => {
   }
   if (action === 'move') {
     showLibraryItemMovePanel()
+    return
+  }
+  if (action === 'position') {
+    void showLibraryItemPositionPanel()
+    return
+  }
+  if (action === 'position-to') {
+    const moving = item
+    const position = Number(target.dataset.position)
+    hideLibraryItemMenu()
+    void setLibraryItemPosition(moving.kind, moving.id, position)
+      .then(async () => {
+        await renderLibraryBrowser()
+        maybeAutoSyncLibrary()
+      })
+      .catch((error: unknown) => {
+        toast(error instanceof Error ? error.message : t('positionFail'))
+        void renderLibraryBrowser()
+      })
     return
   }
   if (action === 'move-to') {
@@ -3312,9 +3370,11 @@ async function refreshLinkServer() {
     return
   }
   if (status.ytdlp) {
-    hint.textContent = base ? t('linksVia', { base }) : t('linksReady')
+    hint.hidden = true
+    hint.textContent = ''
     return
   }
+  hint.hidden = false
   hint.textContent = t('linksYtdlpMissing', { base: base || 'localhost' })
 }
 

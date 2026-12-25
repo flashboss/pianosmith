@@ -25,6 +25,8 @@ export interface LibraryFolder {
   parentId: string
   createdAt: number
   updatedAt: number
+  /** Display order among siblings in the same parent folder. Absent until the user reorders. */
+  sortOrder?: number
 }
 
 export interface LibrarySongMeta {
@@ -38,7 +40,13 @@ export interface LibrarySongMeta {
   folderId: string
   createdAt: number
   updatedAt: number
+  /** Display order among siblings in the same folder. Absent until the user reorders. */
+  sortOrder?: number
 }
+
+export type LibraryChild =
+  | { kind: 'folder'; folder: LibraryFolder }
+  | { kind: 'song'; song: LibrarySongMeta }
 
 export interface LibrarySong extends LibrarySongMeta {
   data: ArrayBuffer
@@ -181,18 +189,21 @@ async function migrateLegacySongsToPayloads(db: IDBDatabase): Promise<void> {
     if (row.levels) payload.levels = row.levels
     if (row.sheets) payload.sheets = row.sheets
     payloads.put(payload)
-    songs.put({
-      id: row.id,
-      title: row.title,
-      kind: row.kind,
-      source: row.source,
-      mime: row.mime,
-      bytes: row.bytes,
-      duration: row.duration,
-      folderId,
-      createdAt: row.createdAt,
-      updatedAt: row.updatedAt,
-    } satisfies LibrarySongMeta)
+    songs.put(
+      normalizeMeta({
+        id: row.id,
+        title: row.title,
+        kind: row.kind,
+        source: row.source,
+        mime: row.mime,
+        bytes: row.bytes,
+        duration: row.duration,
+        folderId,
+        createdAt: row.createdAt,
+        updatedAt: row.updatedAt,
+        sortOrder: row.sortOrder,
+      }),
+    )
     await txDone(tx)
   }
 }
@@ -313,8 +324,12 @@ function cleanName(name: string): string {
   return name.replace(/[\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80)
 }
 
+function readSortOrder(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined
+}
+
 function normalizeMeta(row: LibrarySongMeta): LibrarySongMeta {
-  return {
+  const next: LibrarySongMeta = {
     id: row.id,
     title: row.title,
     kind: row.kind,
@@ -326,6 +341,53 @@ function normalizeMeta(row: LibrarySongMeta): LibrarySongMeta {
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   }
+  const sortOrder = readSortOrder(row.sortOrder)
+  if (sortOrder !== undefined) next.sortOrder = sortOrder
+  return next
+}
+
+function normalizeFolder(row: LibraryFolder): LibraryFolder {
+  const next: LibraryFolder = {
+    id: row.id,
+    name: row.name,
+    parentId: row.parentId || ROOT_FOLDER_ID,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  }
+  const sortOrder = readSortOrder(row.sortOrder)
+  if (sortOrder !== undefined) next.sortOrder = sortOrder
+  return next
+}
+
+function childTitle(child: LibraryChild): string {
+  return child.kind === 'folder' ? child.folder.name : child.song.title
+}
+
+function childSortOrder(child: LibraryChild): number | undefined {
+  return child.kind === 'folder' ? readSortOrder(child.folder.sortOrder) : readSortOrder(child.song.sortOrder)
+}
+
+function childUpdatedAt(child: LibraryChild): number {
+  return child.kind === 'folder' ? child.folder.updatedAt : child.song.updatedAt
+}
+
+function compareLibraryChildren(a: LibraryChild, b: LibraryChild, locale = localeTag()): number {
+  const aOrder = childSortOrder(a)
+  const bOrder = childSortOrder(b)
+  if (aOrder !== undefined && bOrder !== undefined && aOrder !== bOrder) return aOrder - bOrder
+  if (aOrder !== undefined && bOrder === undefined) return -1
+  if (aOrder === undefined && bOrder !== undefined) return 1
+  if (a.kind !== b.kind) return a.kind === 'folder' ? -1 : 1
+  if (a.kind === 'folder' && b.kind === 'folder') {
+    return a.folder.name.localeCompare(b.folder.name, locale)
+  }
+  return childUpdatedAt(b) - childUpdatedAt(a) || childTitle(a).localeCompare(childTitle(b), locale)
+}
+
+function topSortOrder(children: LibraryChild[]): number | undefined {
+  const orders = children.map(childSortOrder).filter((value): value is number => value !== undefined)
+  if (!orders.length) return undefined
+  return Math.min(...orders) - 1
 }
 
 function toMeta(song: LibrarySong | LibrarySongMeta): LibrarySongMeta {
@@ -504,11 +566,13 @@ export async function putLibrarySong(song: LibrarySong): Promise<LibrarySongMeta
 export async function upsertFolder(folder: LibraryFolder): Promise<void> {
   await withDb(async (db) => {
     const tx = db.transaction(FOLDERS, 'readwrite')
-    tx.objectStore(FOLDERS).put({
-      ...folder,
-      parentId: folder.parentId || ROOT_FOLDER_ID,
-      name: cleanName(folder.name) || folder.name,
-    })
+    tx.objectStore(FOLDERS).put(
+      normalizeFolder({
+        ...folder,
+        parentId: folder.parentId || ROOT_FOLDER_ID,
+        name: cleanName(folder.name) || folder.name,
+      }),
+    )
     await txDone(tx)
   })
   notifyLibraryChanged()
@@ -545,15 +609,47 @@ export async function setSyncDirectoryHandle(handle: FileSystemDirectoryHandle |
   })
 }
 
+async function readFolderChildren(store: IDBObjectStore, parentId: string): Promise<LibraryFolder[]> {
+  const rows = (await requestToPromise(store.getAll())) as LibraryFolder[]
+  return rows
+    .filter((row) => (row.parentId || ROOT_FOLDER_ID) === parentId)
+    .map(normalizeFolder)
+}
+
+async function readSongChildren(store: IDBObjectStore, folderId: string): Promise<LibrarySongMeta[]> {
+  const rows = store.indexNames.contains('folderId')
+    ? ((await requestToPromise(store.index('folderId').getAll(folderId))) as LibrarySongMeta[])
+    : ((await requestToPromise(store.getAll())) as LibrarySongMeta[]).filter(
+        (row) => (row.folderId || ROOT_FOLDER_ID) === folderId,
+      )
+  return rows.map(normalizeMeta)
+}
+
+function childrenFromRows(folders: LibraryFolder[], songs: LibrarySongMeta[]): LibraryChild[] {
+  return [
+    ...folders.map((folder) => ({ kind: 'folder' as const, folder })),
+    ...songs.map((song) => ({ kind: 'song' as const, song })),
+  ].sort((a, b) => compareLibraryChildren(a, b, 'it'))
+}
+
 export async function listFolders(parentId = ROOT_FOLDER_ID): Promise<LibraryFolder[]> {
   return withDb(async (db) => {
     const tx = db.transaction(FOLDERS, 'readonly')
-    const store = tx.objectStore(FOLDERS)
-    const rows = (await requestToPromise(store.getAll())) as LibraryFolder[]
+    const rows = await readFolderChildren(tx.objectStore(FOLDERS), parentId)
     await txDone(tx)
-    return rows
-      .filter((row) => (row.parentId || ROOT_FOLDER_ID) === parentId)
-      .sort((a, b) => a.name.localeCompare(b.name, 'it'))
+    return rows.sort((a, b) => a.name.localeCompare(b.name, 'it'))
+  })
+}
+
+/** Folders and songs in a folder, in the order shown in Saved songs. */
+export async function listLibraryChildren(folderId = ROOT_FOLDER_ID): Promise<LibraryChild[]> {
+  return withDb(async (db) => {
+    const tx = db.transaction([FOLDERS, SONGS], 'readonly')
+    const target = folderId || ROOT_FOLDER_ID
+    const folders = await readFolderChildren(tx.objectStore(FOLDERS), target)
+    const songs = await readSongChildren(tx.objectStore(SONGS), target)
+    await txDone(tx)
+    return childrenFromRows(folders, songs)
   })
 }
 
@@ -562,7 +658,7 @@ export async function listAllFolders(): Promise<LibraryFolder[]> {
     const tx = db.transaction(FOLDERS, 'readonly')
     const rows = (await requestToPromise(tx.objectStore(FOLDERS).getAll())) as LibraryFolder[]
     await txDone(tx)
-    return rows.sort((a, b) => a.name.localeCompare(b.name, 'it'))
+    return rows.map(normalizeFolder).sort((a, b) => a.name.localeCompare(b.name, 'it'))
   })
 }
 
@@ -572,7 +668,7 @@ export async function getFolder(id: string): Promise<LibraryFolder | null> {
     const tx = db.transaction(FOLDERS, 'readonly')
     const row = (await requestToPromise(tx.objectStore(FOLDERS).get(id))) as LibraryFolder | undefined
     await txDone(tx)
-    return row || null
+    return row ? normalizeFolder(row) : null
   })
 }
 
@@ -638,21 +734,28 @@ export async function folderMoveOptions(folderId: string): Promise<Array<{ id: s
 export async function createFolder(name: string, parentId = ROOT_FOLDER_ID): Promise<LibraryFolder> {
   const cleaned = cleanName(name)
   if (!cleaned) throw new Error(t('folderNameRequired'))
-  const siblings = await listFolders(parentId)
-  if (siblings.some((folder) => folder.name.toLowerCase() === cleaned.toLowerCase())) {
+  const target = parentId || ROOT_FOLDER_ID
+  const siblings = await listLibraryChildren(target)
+  if (
+    siblings.some(
+      (child) => child.kind === 'folder' && child.folder.name.toLowerCase() === cleaned.toLowerCase(),
+    )
+  ) {
     throw new Error(t('folderExists'))
   }
   const now = Date.now()
   const folder: LibraryFolder = {
     id: newId('folder'),
     name: cleaned,
-    parentId: parentId || ROOT_FOLDER_ID,
+    parentId: target,
     createdAt: now,
     updatedAt: now,
   }
+  const sortOrder = topSortOrder(siblings)
+  if (sortOrder !== undefined) folder.sortOrder = sortOrder
   await withDb(async (db) => {
     const tx = db.transaction(FOLDERS, 'readwrite')
-    tx.objectStore(FOLDERS).put(folder)
+    tx.objectStore(FOLDERS).put(normalizeFolder(folder))
     await txDone(tx)
   })
   notifyLibraryChanged()
@@ -677,7 +780,7 @@ export async function renameFolder(id: string, name: string): Promise<LibraryFol
     }
     row.name = cleaned
     row.updatedAt = Date.now()
-    store.put(row)
+    store.put(normalizeFolder(row))
     await txDone(tx)
     return row
   })
@@ -763,12 +866,13 @@ export async function saveLibrarySong(input: LibrarySongInput): Promise<LibraryS
   const source = sourceKey(input.source)
   const now = Date.now()
   const meta = await withDb(async (db) => {
-    const tx = db.transaction([SONGS, PAYLOADS], 'readwrite')
+    const tx = db.transaction([SONGS, PAYLOADS, FOLDERS], 'readwrite')
     const metaStore = tx.objectStore(SONGS)
     const payloadStore = tx.objectStore(PAYLOADS)
     const existing = await findMetaBySource(metaStore, source)
     const levels = cloneLevels(input.levels)
     const sheets = cloneStoredSheets(input.sheets)
+    const folderId = existing?.folderId ?? input.folderId ?? ROOT_FOLDER_ID
     const next: LibrarySongMeta = {
       id: existing?.id || newId('song'),
       title: input.title.slice(0, 180) || 'Audio',
@@ -777,11 +881,22 @@ export async function saveLibrarySong(input: LibrarySongInput): Promise<LibraryS
       mime: input.mime || 'application/octet-stream',
       bytes: input.data.byteLength,
       duration: input.duration || 0,
-      folderId: existing?.folderId ?? input.folderId ?? ROOT_FOLDER_ID,
+      folderId,
       createdAt: existing?.createdAt || now,
       updatedAt: now,
     }
-    metaStore.put(next)
+    if (existing) {
+      const kept = readSortOrder(existing.sortOrder)
+      if (kept !== undefined) next.sortOrder = kept
+    } else {
+      const siblings = childrenFromRows(
+        await readFolderChildren(tx.objectStore(FOLDERS), folderId),
+        await readSongChildren(metaStore, folderId),
+      )
+      const sortOrder = topSortOrder(siblings)
+      if (sortOrder !== undefined) next.sortOrder = sortOrder
+    }
+    metaStore.put(normalizeMeta(next))
     payloadStore.put(
       buildPayload({
         id: next.id,
@@ -793,7 +908,7 @@ export async function saveLibrarySong(input: LibrarySongInput): Promise<LibraryS
     )
     await prune(metaStore, payloadStore, next.id)
     await txDone(tx)
-    return next
+    return normalizeMeta(next)
   })
   notifyLibraryChanged()
   return meta
@@ -812,6 +927,13 @@ export async function moveLibrarySong(id: string, folderId: string): Promise<voi
     }
     song.folderId = target
     song.updatedAt = Date.now()
+    const siblings = childrenFromRows(
+      await readFolderChildren(tx.objectStore(FOLDERS), target),
+      (await readSongChildren(songs, target)).filter((row) => row.id !== id),
+    )
+    const sortOrder = topSortOrder(siblings)
+    if (sortOrder !== undefined) song.sortOrder = sortOrder
+    else delete song.sortOrder
     songs.put(normalizeMeta(song))
     await txDone(tx)
   })
@@ -848,6 +970,11 @@ export async function moveFolder(id: string, parentId: string): Promise<void> {
     throw new Error(t('folderExists'))
   }
 
+  const destinationChildren = (await listLibraryChildren(target)).filter(
+    (child) => !(child.kind === 'folder' && child.folder.id === id),
+  )
+  const sortOrder = topSortOrder(destinationChildren)
+
   await withDb(async (db) => {
     const tx = db.transaction(FOLDERS, 'readwrite')
     const store = tx.objectStore(FOLDERS)
@@ -855,7 +982,67 @@ export async function moveFolder(id: string, parentId: string): Promise<void> {
     if (!row) throw new Error(t('folderNotFound'))
     row.parentId = target
     row.updatedAt = Date.now()
-    store.put(row)
+    if (sortOrder !== undefined) row.sortOrder = sortOrder
+    else delete row.sortOrder
+    store.put(normalizeFolder(row))
+    await txDone(tx)
+  })
+  notifyLibraryChanged()
+}
+
+/** Place a folder or song at a 1-based position among the items shown in its folder. */
+export async function setLibraryItemPosition(
+  kind: 'folder' | 'song',
+  id: string,
+  position: number,
+): Promise<void> {
+  if (!id) throw new Error(kind === 'folder' ? t('folderInvalid') : t('songNotFound'))
+  const parentId = await withDb(async (db) => {
+    if (kind === 'folder') {
+      const tx = db.transaction(FOLDERS, 'readonly')
+      const row = (await requestToPromise(tx.objectStore(FOLDERS).get(id))) as LibraryFolder | undefined
+      await txDone(tx)
+      if (!row) throw new Error(t('folderNotFound'))
+      return row.parentId || ROOT_FOLDER_ID
+    }
+    const tx = db.transaction(SONGS, 'readonly')
+    const row = (await requestToPromise(tx.objectStore(SONGS).get(id))) as LibrarySongMeta | undefined
+    await txDone(tx)
+    if (!row) throw new Error(t('songNotFound'))
+    return row.folderId || ROOT_FOLDER_ID
+  })
+  const children = await listLibraryChildren(parentId)
+  const from = children.findIndex((child) =>
+    child.kind === kind && (child.kind === 'folder' ? child.folder.id : child.song.id) === id,
+  )
+  if (from < 0) throw new Error(kind === 'folder' ? t('folderNotFound') : t('songNotFound'))
+  const to = Math.max(0, Math.min(children.length - 1, Math.round(position) - 1))
+  if (from === to) return
+  const next = children.slice()
+  const [moved] = next.splice(from, 1)
+  next.splice(to, 0, moved)
+  const now = Date.now()
+  await withDb(async (db) => {
+    const tx = db.transaction([FOLDERS, SONGS], 'readwrite')
+    const folders = tx.objectStore(FOLDERS)
+    const songs = tx.objectStore(SONGS)
+    for (const [index, child] of next.entries()) {
+      if (child.kind === 'folder') {
+        const row = (await requestToPromise(folders.get(child.folder.id))) as LibraryFolder | undefined
+        if (!row) continue
+        if (row.sortOrder === index) continue
+        row.sortOrder = index
+        row.updatedAt = now
+        folders.put(normalizeFolder(row))
+        continue
+      }
+      const row = (await requestToPromise(songs.get(child.song.id))) as LibrarySongMeta | undefined
+      if (!row) continue
+      if (row.sortOrder === index) continue
+      row.sortOrder = index
+      row.updatedAt = now
+      songs.put(normalizeMeta(row))
+    }
     await txDone(tx)
   })
   notifyLibraryChanged()

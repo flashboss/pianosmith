@@ -77,17 +77,51 @@ export function linkSourceName(input: string): string {
   return host
 }
 
-/** Local Node server (`npm run dev` / `npm start`). TV/phone must set Server to the PC LAN URL. */
+/** Local Node server (`npm run dev` / `npm start`). TV must set Server to the PC LAN URL. */
 const FALLBACK_SERVER = 'http://127.0.0.1:5173'
+/** Capacitor Android is not an API host. */
+const CAPACITOR_DEFAULT_SERVER = 'http://localhost'
+
+const CAPACITOR_AUTO_SERVERS = new Set([
+  CAPACITOR_DEFAULT_SERVER,
+  'https://localhost',
+  FALLBACK_SERVER,
+  'http://localhost:5173',
+])
+
+/** True in the Capacitor Android/iOS WebView. Browser, desktop, and Tizen stay false. */
+export function isCapacitorApp(): boolean {
+  try {
+    const root = window as Window & {
+      Capacitor?: { isNativePlatform?: () => boolean; getPlatform?: () => string }
+      androidBridge?: unknown
+    }
+    if (root.androidBridge) return true
+    if (root.Capacitor?.isNativePlatform?.()) return true
+    const platform = root.Capacitor?.getPlatform?.()
+    if (platform === 'android' || platform === 'ios') return true
+    // Capacitor Android loads the UI from https://localhost.
+    if (/^https:\/\/localhost(?::\d+)?$/i.test(window.location.origin)) return true
+  } catch {
+    return false
+  }
+  return false
+}
+
+/** Old auto-filled Server values that the Capacitor app should replace with http://localhost. */
+export function isCapacitorAutoServer(value: string): boolean {
+  return CAPACITOR_AUTO_SERVERS.has(value.trim().replace(/\/$/, ''))
+}
 
 export function defaultServerOrigin(): string {
+  if (isCapacitorApp()) return CAPACITOR_DEFAULT_SERVER
   try {
     const origin = window.location.origin.replace(/\/$/, '')
     if (origin && origin !== 'null' && /^https?:\/\//i.test(origin)) return origin
   } catch {
     /* ignore */
   }
-  // Packaged Tizen/Android origins are not usable as an API host.
+  // Packaged Tizen origins are not usable as an API host.
   return FALLBACK_SERVER
 }
 
